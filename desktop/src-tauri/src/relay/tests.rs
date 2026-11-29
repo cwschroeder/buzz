@@ -642,3 +642,10 @@ fn profile_event_rejects_invalid_auth_tag() {
         "error message should mention verification failure"
     );
 }
+
+#[test]
+fn nested_blob_origin_is_opaque_without_stack_overflow() {
+    let nested = format!("{}https://example.com/", "blob:".repeat(10_000));
+    let url = url::Url::parse(&nested).expect("nested blob URL parses");
+    assert!(!url.origin().is_tuple());
+}
