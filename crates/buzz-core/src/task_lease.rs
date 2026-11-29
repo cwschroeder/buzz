@@ -994,6 +994,41 @@ fn reject_unknown_tags(event: &Event, allowed: &[&str]) -> Result<(), TaskLeaseE
     Ok(())
 }
 
+/// Validate the optional NIP-OA `auth` tag carried by a command event.
+///
+/// The relay verifies the attestation during ingest; this codec only rejects
+/// malformed tags so a command cannot be accepted with an unusable credential.
+fn validate_auth_tag(event: &Event) -> Result<(), TaskLeaseError> {
+    let mut seen = false;
+    for tag in event.tags.iter() {
+        let slice = tag.as_slice();
+        if slice.first().map(|s| s.as_str()) != Some("auth") {
+            continue;
+        }
+        if seen {
+            return Err(TaskLeaseError::InvalidTag("duplicate tag 'auth'".into()));
+        }
+        seen = true;
+        if slice.len() != 4 {
+            return Err(TaskLeaseError::InvalidTag(
+                "tag 'auth' must have exactly 4 elements".into(),
+            ));
+        }
+        parse_pubkey_tag(slice[1].as_str(), "auth owner")?;
+        let signature = slice[3].as_str();
+        if signature.len() != 128
+            || !signature
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(TaskLeaseError::InvalidTag(
+                "auth signature must be 128 lowercase hex chars".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn collect_deps(event: &Event, self_task_id: &str) -> Result<Vec<String>, TaskLeaseError> {
     let mut deps = Vec::new();
     let mut seen = HashSet::new();
@@ -1223,15 +1258,20 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
         return Err(TaskLeaseError::InvalidKind(kind));
     }
     let allowed: &[&str] = match kind {
-        KIND_TASK_CREATE => &["h", "task", "type", "g", "dep", "ref", "thread", "label"],
-        KIND_TASK_CLAIM => &["h", "task", "g", "prev", "lease", "takeover"],
-        KIND_TASK_RENEW => &["h", "task", "g", "prev", "lease"],
-        KIND_TASK_RELEASE => &["h", "task", "g", "prev"],
-        KIND_TASK_TRANSITION => &["h", "task", "g", "prev", "status"],
-        KIND_TASK_UPDATE => &["h", "task", "g", "prev", "dep", "ref", "thread", "label"],
+        KIND_TASK_CREATE => &[
+            "h", "task", "type", "g", "dep", "ref", "thread", "label", "auth",
+        ],
+        KIND_TASK_CLAIM => &["h", "task", "g", "prev", "lease", "takeover", "auth"],
+        KIND_TASK_RENEW => &["h", "task", "g", "prev", "lease", "auth"],
+        KIND_TASK_RELEASE => &["h", "task", "g", "prev", "auth"],
+        KIND_TASK_TRANSITION => &["h", "task", "g", "prev", "status", "auth"],
+        KIND_TASK_UPDATE => &[
+            "h", "task", "g", "prev", "dep", "ref", "thread", "label", "auth",
+        ],
         other => return Err(TaskLeaseError::InvalidKind(other)),
     };
     reject_unknown_tags(event, allowed)?;
+    validate_auth_tag(event)?;
     if event.content.len() > MAX_CONTENT_BYTES {
         return Err(TaskLeaseError::InvalidPayload(format!(
             "content exceeds {MAX_CONTENT_BYTES} bytes"
@@ -2137,6 +2177,54 @@ mod tests {
             validate_command_event(&command(KIND_TASK_CLAIM, vec![("lease", "1800")], "{}"))
                 .is_ok()
         );
+
+        let auth_owner = Keys::generate().public_key().to_hex();
+        let auth_sig = "00".repeat(64);
+        let auth_command = |auth_tag: Vec<&str>| {
+            let mut tags = vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["g", "2"],
+                vec!["prev", prev.as_str()],
+                vec!["lease", "1800"],
+            ];
+            tags.push(auth_tag);
+            signed(&alice, KIND_TASK_CLAIM, tags, "{}")
+        };
+        assert!(validate_command_event(&auth_command(vec![
+            "auth",
+            auth_owner.as_str(),
+            "",
+            auth_sig.as_str(),
+        ]))
+        .is_ok());
+        assert!(matches!(
+            validate_command_event(&auth_command(vec!["auth", auth_owner.as_str(), ""])),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        assert!(matches!(
+            validate_command_event(&auth_command(vec!["auth", auth_owner.as_str(), "", "zz",])),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        let duplicate_auth = signed(
+            &alice,
+            KIND_TASK_CLAIM,
+            vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["g", "2"],
+                vec!["prev", prev.as_str()],
+                vec!["lease", "1800"],
+                vec!["auth", auth_owner.as_str(), "", auth_sig.as_str()],
+                vec!["auth", auth_owner.as_str(), "", auth_sig.as_str()],
+            ],
+            "{}",
+        );
+        assert!(matches!(
+            validate_command_event(&duplicate_auth),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+
         assert!(matches!(
             validate_command_event(&command(
                 KIND_TASK_CLAIM,
