@@ -817,3 +817,10 @@ async fn individual_import_transfers_both_assets_and_reports_failure() {
 }
 
 mod persona_edit;
+
+#[test]
+fn nested_blob_origin_is_opaque_without_stack_overflow() {
+    let nested = format!("{}https://example.com/", "blob:".repeat(10_000));
+    let url = url::Url::parse(&nested).expect("nested blob URL parses");
+    assert!(!url.origin().is_tuple());
+}
