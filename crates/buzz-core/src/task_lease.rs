@@ -379,22 +379,20 @@ pub enum CommandAction {
     Transition {
         /// Target status string (validated against the current head's `ItemType`).
         target_status: String,
-        /// Optional linked `kind:9` thread root.
-        thread_root: Option<EventId>,
         /// Optional updated content JSON (e.g. `mr_url`, `blocker`, `answer`, `reason`).
         raw_content: String,
     },
     /// `kind:9055` update mutable metadata on a non-terminal item.
     Update {
-        /// Optional replacement dependency list.
-        deps: Option<Vec<String>>,
-        /// Optional updated external reference.
+        /// Replacement dependency list (empty when the command omits `dep`).
+        deps: Vec<String>,
+        /// Replacement external reference (`None` removes it).
         external_ref: Option<String>,
-        /// Optional linked `kind:9` thread root.
+        /// Replacement linked `kind:9` thread root (`None` removes it).
         thread_root: Option<EventId>,
-        /// Optional replacement labels.
-        labels: Option<Vec<String>>,
-        /// Optional updated content JSON.
+        /// Replacement labels (empty when the command omits `label`).
+        labels: Vec<String>,
+        /// Replacement content JSON.
         raw_content: String,
     },
 }
@@ -572,19 +570,60 @@ pub fn validate_task_payload(raw: &str, status: TaskStatus) -> Result<TaskPayloa
             )));
         }
     }
-    if let Some(ref mr_url) = payload.mr_url {
-        validate_http_url(mr_url, "mr_url")?;
-    }
-    if let Some(ref blocker) = payload.blocker {
-        if blocker.trim().is_empty() || blocker.len() > MAX_TEXT_FIELD_BYTES {
-            return Err(TaskLeaseError::InvalidPayload(format!(
-                "blocker must be 1..={MAX_TEXT_FIELD_BYTES} bytes"
-            )));
+    match status {
+        TaskStatus::Blocked => {
+            match payload.blocker.as_deref() {
+                Some(blocker)
+                    if !blocker.trim().is_empty() && blocker.len() <= MAX_TEXT_FIELD_BYTES => {}
+                _ => {
+                    return Err(TaskLeaseError::InvalidPayload(format!(
+                        "blocker must be 1..={MAX_TEXT_FIELD_BYTES} bytes when status is 'blocked'"
+                    )));
+                }
+            }
+            if payload.mr_url.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "mr_url must be absent when status is 'blocked'".into(),
+                ));
+            }
         }
-    } else if status == TaskStatus::Blocked {
-        return Err(TaskLeaseError::InvalidPayload(
-            "blocker explanation is required when status is 'blocked'".into(),
-        ));
+        TaskStatus::Review => {
+            match payload.mr_url.as_deref() {
+                Some(mr_url) => validate_http_url(mr_url, "mr_url")?,
+                None => {
+                    return Err(TaskLeaseError::InvalidPayload(
+                        "mr_url is required when status is 'review'".into(),
+                    ));
+                }
+            }
+            if payload.blocker.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "blocker must be absent when status is 'review'".into(),
+                ));
+            }
+        }
+        TaskStatus::Done => {
+            if let Some(ref mr_url) = payload.mr_url {
+                validate_http_url(mr_url, "mr_url")?;
+            }
+            if payload.blocker.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "blocker must be absent when status is 'done'".into(),
+                ));
+            }
+        }
+        TaskStatus::Open | TaskStatus::Claimed | TaskStatus::Cancelled => {
+            if payload.mr_url.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "mr_url is permitted only when status is 'review' or 'done'".into(),
+                ));
+            }
+            if payload.blocker.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "blocker is permitted only when status is 'blocked'".into(),
+                ));
+            }
+        }
     }
     Ok(payload)
 }
@@ -623,31 +662,296 @@ pub fn validate_decision_payload(
             )));
         }
     }
-    if status == DecisionStatus::Answered {
-        match payload.answer.as_deref() {
-            Some(a) if !a.trim().is_empty() && a.len() <= MAX_TEXT_FIELD_BYTES => {}
-            _ => {
+    match status {
+        DecisionStatus::Answered => {
+            match payload.answer.as_deref() {
+                Some(answer)
+                    if !answer.trim().is_empty() && answer.len() <= MAX_TEXT_FIELD_BYTES => {}
+                _ => {
+                    return Err(TaskLeaseError::InvalidPayload(
+                        "answer (1..=1000 bytes) is required when decision status is 'answered'"
+                            .into(),
+                    ));
+                }
+            }
+            if payload.reason.is_some() {
                 return Err(TaskLeaseError::InvalidPayload(
-                    "answer (1..=1000 bytes) is required when decision status is 'answered'".into(),
+                    "reason is permitted only when decision status is 'superseded' or 'withdrawn'"
+                        .into(),
                 ));
             }
         }
-    }
-    if matches!(
-        status,
-        DecisionStatus::Superseded | DecisionStatus::Withdrawn
-    ) {
-        match payload.reason.as_deref() {
-            Some(r) if !r.trim().is_empty() && r.len() <= MAX_TEXT_FIELD_BYTES => {}
-            _ => {
+        DecisionStatus::Superseded | DecisionStatus::Withdrawn => {
+            match payload.reason.as_deref() {
+                Some(reason)
+                    if !reason.trim().is_empty() && reason.len() <= MAX_TEXT_FIELD_BYTES => {}
+                _ => {
+                    return Err(TaskLeaseError::InvalidPayload(
+                        "reason (1..=1000 bytes) is required when decision is superseded or withdrawn"
+                            .into(),
+                    ));
+                }
+            }
+            if payload.answer.is_some() {
                 return Err(TaskLeaseError::InvalidPayload(
-                    "reason (1..=1000 bytes) is required when decision is superseded or withdrawn"
-                        .into(),
+                    "answer is permitted only when decision status is 'answered'".into(),
+                ));
+            }
+        }
+        DecisionStatus::Open => {
+            if payload.answer.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "answer must be absent when decision status is 'open'".into(),
+                ));
+            }
+            if payload.reason.is_some() {
+                return Err(TaskLeaseError::InvalidPayload(
+                    "reason must be absent when decision status is 'open'".into(),
                 ));
             }
         }
     }
     Ok(payload)
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskTransitionPayload {
+    #[serde(default)]
+    blocker: Option<String>,
+    #[serde(default)]
+    mr_url: Option<String>,
+    #[serde(default)]
+    extensions: Option<HashMap<String, Value>>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionTransitionPayload {
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    extensions: Option<HashMap<String, Value>>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskUpdatePayload {
+    title: String,
+    #[serde(default)]
+    extensions: Option<HashMap<String, Value>>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionUpdatePayload {
+    title: String,
+    question: String,
+    options: Vec<String>,
+    #[serde(default)]
+    extensions: Option<HashMap<String, Value>>,
+}
+
+fn validate_empty_object_content(raw: &str) -> Result<(), TaskLeaseError> {
+    let value: Value = serde_json::from_str(raw)
+        .map_err(|e| TaskLeaseError::InvalidPayload(format!("invalid JSON content: {e}")))?;
+    if value
+        .as_object()
+        .map(|object| object.is_empty())
+        .unwrap_or(false)
+    {
+        Ok(())
+    } else {
+        Err(TaskLeaseError::InvalidPayload(
+            "content must be an empty JSON object '{}'".into(),
+        ))
+    }
+}
+
+fn validate_transition_payload(
+    raw: &str,
+    item_type: ItemType,
+    target_status: &str,
+) -> Result<(), TaskLeaseError> {
+    if raw.len() > MAX_CONTENT_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "content exceeds {MAX_CONTENT_BYTES} bytes"
+        )));
+    }
+    match item_type {
+        ItemType::Task => {
+            let status = TaskStatus::parse(target_status)?;
+            let payload: TaskTransitionPayload = serde_json::from_str(raw).map_err(|e| {
+                TaskLeaseError::InvalidPayload(format!("invalid transition JSON: {e}"))
+            })?;
+            match status {
+                TaskStatus::Blocked => {
+                    match payload.blocker.as_deref() {
+                        Some(blocker)
+                            if !blocker.trim().is_empty()
+                                && blocker.len() <= MAX_TEXT_FIELD_BYTES => {}
+                        _ => {
+                            return Err(TaskLeaseError::InvalidPayload(format!(
+                                "blocker must be 1..={MAX_TEXT_FIELD_BYTES} bytes when transitioning to 'blocked'"
+                            )));
+                        }
+                    }
+                    if payload.mr_url.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "mr_url must be absent when transitioning to 'blocked'".into(),
+                        ));
+                    }
+                }
+                TaskStatus::Review => {
+                    match payload.mr_url.as_deref() {
+                        Some(mr_url) => validate_http_url(mr_url, "mr_url")?,
+                        None => {
+                            return Err(TaskLeaseError::InvalidPayload(
+                                "mr_url is required when transitioning to 'review'".into(),
+                            ));
+                        }
+                    }
+                    if payload.blocker.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "blocker must be absent when transitioning to 'review'".into(),
+                        ));
+                    }
+                }
+                TaskStatus::Done => {
+                    if let Some(ref mr_url) = payload.mr_url {
+                        validate_http_url(mr_url, "mr_url")?;
+                    }
+                    if payload.blocker.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "blocker must be absent when transitioning to 'done'".into(),
+                        ));
+                    }
+                }
+                TaskStatus::Open | TaskStatus::Cancelled => {
+                    if payload.mr_url.is_some() || payload.blocker.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "transition to 'open' or 'cancelled' must not carry mr_url or blocker"
+                                .into(),
+                        ));
+                    }
+                }
+                TaskStatus::Claimed => {
+                    return Err(TaskLeaseError::InvalidTransition(
+                        "use claim (9051) or release (9053) for open/claimed".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        ItemType::Decision => {
+            let status = DecisionStatus::parse(target_status)?;
+            let payload: DecisionTransitionPayload = serde_json::from_str(raw).map_err(|e| {
+                TaskLeaseError::InvalidPayload(format!("invalid transition JSON: {e}"))
+            })?;
+            match status {
+                DecisionStatus::Answered => {
+                    match payload.answer.as_deref() {
+                        Some(answer)
+                            if !answer.trim().is_empty()
+                                && answer.len() <= MAX_TEXT_FIELD_BYTES => {}
+                        _ => {
+                            return Err(TaskLeaseError::InvalidPayload(
+                                "answer (1..=1000 bytes) is required when transitioning to 'answered'"
+                                    .into(),
+                            ));
+                        }
+                    }
+                    if payload.reason.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "reason must be absent when transitioning to 'answered'".into(),
+                        ));
+                    }
+                }
+                DecisionStatus::Superseded | DecisionStatus::Withdrawn => {
+                    match payload.reason.as_deref() {
+                        Some(reason)
+                            if !reason.trim().is_empty()
+                                && reason.len() <= MAX_TEXT_FIELD_BYTES => {}
+                        _ => {
+                            return Err(TaskLeaseError::InvalidPayload(
+                                "reason (1..=1000 bytes) is required when superseding or withdrawing"
+                                    .into(),
+                            ));
+                        }
+                    }
+                    if payload.answer.is_some() {
+                        return Err(TaskLeaseError::InvalidPayload(
+                            "answer must be absent when superseding or withdrawing".into(),
+                        ));
+                    }
+                }
+                DecisionStatus::Open => {
+                    return Err(TaskLeaseError::InvalidTransition(
+                        "decision is already open".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Validate the full-replacement content for a `9055` task update.
+pub fn validate_task_update_payload(raw: &str) -> Result<(), TaskLeaseError> {
+    if raw.len() > MAX_CONTENT_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "content exceeds {MAX_CONTENT_BYTES} bytes"
+        )));
+    }
+    let payload: TaskUpdatePayload = serde_json::from_str(raw)
+        .map_err(|e| TaskLeaseError::InvalidPayload(format!("invalid task update JSON: {e}")))?;
+    if payload.title.trim().is_empty() || payload.title.len() > MAX_TITLE_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "title must be 1..={MAX_TITLE_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate the full-replacement content for a `9055` decision update.
+pub fn validate_decision_update_payload(raw: &str) -> Result<(), TaskLeaseError> {
+    if raw.len() > MAX_CONTENT_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "content exceeds {MAX_CONTENT_BYTES} bytes"
+        )));
+    }
+    let payload: DecisionUpdatePayload = serde_json::from_str(raw).map_err(|e| {
+        TaskLeaseError::InvalidPayload(format!("invalid decision update JSON: {e}"))
+    })?;
+    if payload.title.trim().is_empty() || payload.title.len() > MAX_TITLE_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "title must be 1..={MAX_TITLE_BYTES} bytes"
+        )));
+    }
+    if payload.question.trim().is_empty() || payload.question.len() > MAX_TEXT_FIELD_BYTES {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "question must be 1..={MAX_TEXT_FIELD_BYTES} bytes"
+        )));
+    }
+    if payload.options.is_empty() || payload.options.len() > MAX_OPTIONS {
+        return Err(TaskLeaseError::InvalidPayload(format!(
+            "decision must define 1..={MAX_OPTIONS} options"
+        )));
+    }
+    for option in &payload.options {
+        if option.trim().is_empty() || option.len() > MAX_TITLE_BYTES {
+            return Err(TaskLeaseError::InvalidPayload(format!(
+                "decision option must be 1..={MAX_TITLE_BYTES} bytes"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn single_tag<'a>(event: &'a Event, name: &str) -> Result<Option<&'a str>, TaskLeaseError> {
@@ -674,6 +978,20 @@ fn single_tag<'a>(event: &'a Event, name: &str) -> Result<Option<&'a str>, TaskL
 fn require_tag<'a>(event: &'a Event, name: &str) -> Result<&'a str, TaskLeaseError> {
     single_tag(event, name)?
         .ok_or_else(|| TaskLeaseError::InvalidTag(format!("missing required tag '{name}'")))
+}
+
+fn reject_unknown_tags(event: &Event, allowed: &[&str]) -> Result<(), TaskLeaseError> {
+    for tag in event.tags.iter() {
+        let name = tag
+            .as_slice()
+            .first()
+            .map(|value| value.as_str())
+            .unwrap_or("");
+        if !allowed.contains(&name) {
+            return Err(TaskLeaseError::InvalidTag(format!("unknown tag '{name}'")));
+        }
+    }
+    Ok(())
 }
 
 fn collect_deps(event: &Event, self_task_id: &str) -> Result<Vec<String>, TaskLeaseError> {
@@ -771,6 +1089,28 @@ pub fn validate_head_event(event: &Event) -> Result<TaskHead, TaskLeaseError> {
     if kind != KIND_TASK_HEAD {
         return Err(TaskLeaseError::InvalidKind(kind));
     }
+    reject_unknown_tags(
+        event,
+        &[
+            "h",
+            "d",
+            "task",
+            "type",
+            "g",
+            "prev",
+            "status",
+            "cmd",
+            "actor",
+            "holder",
+            "holder_owner",
+            "lease_until",
+            "dep",
+            "ref",
+            "thread",
+            "label",
+            "creator",
+        ],
+    )?;
 
     let channel_id = Uuid::from_str(require_tag(event, "h")?)
         .map_err(|_| TaskLeaseError::InvalidTag("invalid UUID in 'h' tag".into()))?;
@@ -882,6 +1222,16 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
     if !is_task_command_kind(kind) {
         return Err(TaskLeaseError::InvalidKind(kind));
     }
+    let allowed: &[&str] = match kind {
+        KIND_TASK_CREATE => &["h", "task", "type", "g", "dep", "ref", "thread", "label"],
+        KIND_TASK_CLAIM => &["h", "task", "g", "prev", "lease", "takeover"],
+        KIND_TASK_RENEW => &["h", "task", "g", "prev", "lease"],
+        KIND_TASK_RELEASE => &["h", "task", "g", "prev"],
+        KIND_TASK_TRANSITION => &["h", "task", "g", "prev", "status"],
+        KIND_TASK_UPDATE => &["h", "task", "g", "prev", "dep", "ref", "thread", "label"],
+        other => return Err(TaskLeaseError::InvalidKind(other)),
+    };
+    reject_unknown_tags(event, allowed)?;
     if event.content.len() > MAX_CONTENT_BYTES {
         return Err(TaskLeaseError::InvalidPayload(format!(
             "content exceeds {MAX_CONTENT_BYTES} bytes"
@@ -912,8 +1262,12 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
     let action = match kind {
         KIND_TASK_CREATE => {
             let item_type = ItemType::parse(require_tag(event, "type")?)?;
+            let has_dep_tag = event
+                .tags
+                .iter()
+                .any(|tag| tag.as_slice().first().map(|s| s.as_str()) == Some("dep"));
             let deps = collect_deps(event, task_id)?;
-            if item_type == ItemType::Decision && !deps.is_empty() {
+            if item_type == ItemType::Decision && has_dep_tag {
                 return Err(TaskLeaseError::InvalidTag(
                     "decisions cannot carry 'dep' tags".into(),
                 ));
@@ -946,20 +1300,21 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
         }
         KIND_TASK_CLAIM => {
             let lease_seconds = validate_lease_seconds(parse_canonical_u64(
-                require_tag(event, "lease_seconds")?,
+                require_tag(event, "lease")?,
                 MIN_LEASE_SECONDS,
                 MAX_LEASE_SECONDS,
-                "lease_seconds",
+                "lease",
             )?)?;
             let takeover = match single_tag(event, "takeover")? {
                 None => false,
-                Some("true") => true,
+                Some("1") => true,
                 Some(other) => {
                     return Err(TaskLeaseError::InvalidTag(format!(
-                        "invalid takeover value '{other}' (expected 'true')"
+                        "invalid takeover value '{other}' (expected '1')"
                     )));
                 }
             };
+            validate_empty_object_content(&event.content)?;
             CommandAction::Claim {
                 lease_seconds,
                 takeover,
@@ -967,35 +1322,27 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
         }
         KIND_TASK_RENEW => {
             let lease_seconds = validate_lease_seconds(parse_canonical_u64(
-                require_tag(event, "lease_seconds")?,
+                require_tag(event, "lease")?,
                 MIN_LEASE_SECONDS,
                 MAX_LEASE_SECONDS,
-                "lease_seconds",
+                "lease",
             )?)?;
+            validate_empty_object_content(&event.content)?;
             CommandAction::Renew { lease_seconds }
         }
-        KIND_TASK_RELEASE => CommandAction::Release,
+        KIND_TASK_RELEASE => {
+            validate_empty_object_content(&event.content)?;
+            CommandAction::Release
+        }
         KIND_TASK_TRANSITION => {
             let target_status = require_tag(event, "status")?.to_string();
-            let thread_root = single_tag(event, "thread")?
-                .map(|v| parse_event_id_tag(v, "thread"))
-                .transpose()?;
             CommandAction::Transition {
                 target_status,
-                thread_root,
                 raw_content: event.content.clone(),
             }
         }
         KIND_TASK_UPDATE => {
-            let has_dep_tag = event
-                .tags
-                .iter()
-                .any(|t| t.as_slice().first().map(|s| s.as_str()) == Some("dep"));
-            let deps = if has_dep_tag {
-                Some(collect_deps(event, task_id)?)
-            } else {
-                None
-            };
+            let deps = collect_deps(event, task_id)?;
             let external_ref = single_tag(event, "ref")?.map(str::to_string);
             if let Some(ref r) = external_ref {
                 validate_ref(r)?;
@@ -1003,15 +1350,7 @@ pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseErr
             let thread_root = single_tag(event, "thread")?
                 .map(|v| parse_event_id_tag(v, "thread"))
                 .transpose()?;
-            let has_label_tag = event
-                .tags
-                .iter()
-                .any(|t| t.as_slice().first().map(|s| s.as_str()) == Some("label"));
-            let labels = if has_label_tag {
-                Some(collect_labels(event)?)
-            } else {
-                None
-            };
+            let labels = collect_labels(event)?;
             CommandAction::Update {
                 deps,
                 external_ref,
@@ -1087,17 +1426,37 @@ pub fn would_introduce_cycle(
     false
 }
 
+fn require_task_dep(
+    dep: &str,
+    dep_status: &impl Fn(&str) -> Option<ItemStatus>,
+) -> Result<(), TaskLeaseError> {
+    match dep_status(dep) {
+        Some(ItemStatus::Task(_)) => Ok(()),
+        Some(ItemStatus::Decision(_)) => Err(TaskLeaseError::InvalidTag(format!(
+            "referenced dep '{dep}' is a decision, not a task"
+        ))),
+        None => Err(TaskLeaseError::InvalidTag(format!(
+            "referenced dep '{dep}' does not exist in channel"
+        ))),
+    }
+}
+
 /// Pure CAS and state-machine verifier for applying `cmd` onto `current`.
 ///
 /// The Phase 2 relay handler calls this inside an advisory-locked `AdmittedTx`
-/// before signing and storing the next `kind:39010` head.
+/// before signing and storing the next `kind:39010` head. `deps_of` supplies
+/// the current dependency list for an existing task and is used for bounded
+/// cycle checks on create and update.
 pub fn validate_cas_next(
     current: Option<&TaskHead>,
     cmd: &TaskCommand,
     now_secs: u64,
     is_admin: bool,
     dep_status: impl Fn(&str) -> Option<ItemStatus>,
+    deps_of: impl Fn(&str) -> Vec<String>,
 ) -> Result<(), TaskLeaseError> {
+    let dep_status = &dep_status;
+    let deps_of = &deps_of;
     match &cmd.action {
         CommandAction::Create { deps, .. } => {
             if let Some(existing) = current {
@@ -1107,11 +1466,10 @@ pub fn validate_cas_next(
                 )));
             }
             for dep in deps {
-                if dep_status(dep).is_none() {
-                    return Err(TaskLeaseError::InvalidTag(format!(
-                        "referenced dep '{dep}' does not exist in channel"
-                    )));
-                }
+                require_task_dep(dep, dep_status)?;
+            }
+            if would_introduce_cycle(&cmd.task_id, deps, deps_of) {
+                return Err(TaskLeaseError::CycleDetected(cmd.task_id.clone()));
             }
             Ok(())
         }
@@ -1140,6 +1498,11 @@ pub fn validate_cas_next(
                     if head.item_type != ItemType::Task {
                         return Err(TaskLeaseError::InvalidTransition(
                             "decisions cannot be claimed".into(),
+                        ));
+                    }
+                    if *takeover && head.status != ItemStatus::Task(TaskStatus::Blocked) {
+                        return Err(TaskLeaseError::InvalidTransition(
+                            "takeover is valid only when the task is blocked".into(),
                         ));
                     }
                     let allowed_state = match head.status {
@@ -1201,7 +1564,6 @@ pub fn validate_cas_next(
                 CommandAction::Transition {
                     target_status,
                     raw_content,
-                    ..
                 } => {
                     if head.status.is_terminal() {
                         return Err(TaskLeaseError::InvalidTransition(format!(
@@ -1210,30 +1572,62 @@ pub fn validate_cas_next(
                         )));
                     }
                     let next = ItemStatus::parse(head.item_type, target_status)?;
+                    if next == head.status {
+                        return Err(TaskLeaseError::InvalidTransition(format!(
+                            "status is already '{}'",
+                            head.status.as_str()
+                        )));
+                    }
                     match next {
                         ItemStatus::Task(ts) => {
-                            if matches!(ts, TaskStatus::Open | TaskStatus::Claimed) {
-                                return Err(TaskLeaseError::InvalidTransition(
-                                    "use claim (9051) or release (9053) for open/claimed".into(),
-                                ));
-                            }
-                            if head.status == ItemStatus::Task(TaskStatus::Claimed) {
-                                let expired =
-                                    head.lease_until.map(|u| u < now_secs).unwrap_or(false);
-                                if !expired && head.holder != Some(cmd.actor) && !is_admin {
+                            match ts {
+                                TaskStatus::Claimed => {
                                     return Err(TaskLeaseError::InvalidTransition(
-                                        "only the active holder or an admin may transition a claimed task".into(),
+                                        "use claim (9051) for claimed".into(),
                                     ));
                                 }
+                                TaskStatus::Open => {
+                                    if !matches!(
+                                        head.status,
+                                        ItemStatus::Task(TaskStatus::Blocked | TaskStatus::Review)
+                                    ) {
+                                        return Err(TaskLeaseError::InvalidTransition(
+                                            "open transition is allowed only from blocked or review"
+                                                .into(),
+                                        ));
+                                    }
+                                }
+                                TaskStatus::Blocked
+                                | TaskStatus::Review
+                                | TaskStatus::Done
+                                | TaskStatus::Cancelled => {
+                                    if head.status == ItemStatus::Task(TaskStatus::Claimed) {
+                                        let expired =
+                                            head.lease_until.map(|u| u < now_secs).unwrap_or(false);
+                                        if !expired && head.holder != Some(cmd.actor) && !is_admin {
+                                            return Err(TaskLeaseError::InvalidTransition(
+                                                "only the active holder or an admin may transition a claimed task"
+                                                    .into(),
+                                            ));
+                                        }
+                                    }
+                                    if matches!(ts, TaskStatus::Review | TaskStatus::Done) {
+                                        let all_deps_done = head.deps.iter().all(|dep| {
+                                            matches!(
+                                                dep_status(dep),
+                                                Some(ItemStatus::Task(TaskStatus::Done))
+                                            )
+                                        });
+                                        if !all_deps_done {
+                                            return Err(TaskLeaseError::InvalidTransition(
+                                                "cannot transition to review/done while prerequisite dependencies are not done"
+                                                    .into(),
+                                            ));
+                                        }
+                                    }
+                                }
                             }
-                            if !raw_content.is_empty() {
-                                validate_task_payload(raw_content, ts)?;
-                            } else if ts == TaskStatus::Blocked {
-                                return Err(TaskLeaseError::InvalidPayload(
-                                    "transition to 'blocked' requires a task payload with 'blocker'"
-                                        .into(),
-                                ));
-                            }
+                            validate_transition_payload(raw_content, ItemType::Task, ts.as_str())?;
                             Ok(())
                         }
                         ItemStatus::Decision(ds) => {
@@ -1242,12 +1636,18 @@ pub fn validate_cas_next(
                                     "decision is already open".into(),
                                 ));
                             }
-                            validate_decision_payload(raw_content, ds)?;
+                            validate_transition_payload(
+                                raw_content,
+                                ItemType::Decision,
+                                ds.as_str(),
+                            )?;
                             Ok(())
                         }
                     }
                 }
-                CommandAction::Update { deps, .. } => {
+                CommandAction::Update {
+                    deps, raw_content, ..
+                } => {
                     if head.status.is_terminal() {
                         return Err(TaskLeaseError::InvalidTransition(
                             "cannot update a terminal item".into(),
@@ -1262,19 +1662,34 @@ pub fn validate_cas_next(
                                 .into(),
                         ));
                     }
-                    if let Some(new_deps) = deps {
-                        if head.item_type == ItemType::Decision && !new_deps.is_empty() {
-                            return Err(TaskLeaseError::InvalidTag(
-                                "decisions cannot carry 'dep' tags".into(),
+                    if head.item_type == ItemType::Decision && !deps.is_empty() {
+                        return Err(TaskLeaseError::InvalidTag(
+                            "decisions cannot carry 'dep' tags".into(),
+                        ));
+                    }
+                    for dep in deps {
+                        require_task_dep(dep, dep_status)?;
+                    }
+                    if would_introduce_cycle(&cmd.task_id, deps, deps_of) {
+                        return Err(TaskLeaseError::CycleDetected(cmd.task_id.clone()));
+                    }
+                    if matches!(
+                        head.status,
+                        ItemStatus::Task(TaskStatus::Claimed | TaskStatus::Review)
+                    ) {
+                        let all_deps_done = deps.iter().all(|dep| {
+                            matches!(dep_status(dep), Some(ItemStatus::Task(TaskStatus::Done)))
+                        });
+                        if !all_deps_done {
+                            return Err(TaskLeaseError::InvalidTransition(
+                                "cannot update claimed/review task while dependencies are not done"
+                                    .into(),
                             ));
                         }
-                        for dep in new_deps {
-                            if dep_status(dep).is_none() {
-                                return Err(TaskLeaseError::InvalidTag(format!(
-                                    "referenced dep '{dep}' does not exist in channel"
-                                )));
-                            }
-                        }
+                    }
+                    match head.item_type {
+                        ItemType::Task => validate_task_update_payload(raw_content)?,
+                        ItemType::Decision => validate_decision_update_payload(raw_content)?,
                     }
                     Ok(())
                 }
@@ -1343,10 +1758,12 @@ mod tests {
         for dep in spec.deps {
             tags.push(vec!["dep", dep]);
         }
-        let body = if spec.status == "blocked" {
-            r#"{"title":"Fix auth","blocker":"Waiting for token"}"#
-        } else {
-            r#"{"title":"Fix auth","shape":"ship"}"#
+        let body = match spec.status {
+            "blocked" => r#"{"title":"Fix auth","blocker":"Waiting for token"}"#,
+            "review" | "done" => {
+                r#"{"title":"Fix auth","shape":"ship","mr_url":"https://forge.example/mr/1"}"#
+            }
+            _ => r#"{"title":"Fix auth","shape":"ship"}"#,
         };
         let ev = signed(relay, KIND_TASK_HEAD, tags, body);
         validate_head_event(&ev).expect("valid head")
@@ -1421,7 +1838,9 @@ mod tests {
             r#"{"title":"Fix 1","shape":"ship"}"#,
         );
         let create_cmd = validate_command_event(&create_ev).expect("valid create");
-        assert!(validate_cas_next(None, &create_cmd, 1_000, false, |_| None).is_ok());
+        assert!(
+            validate_cas_next(None, &create_cmd, 1_000, false, |_| None, |_| Vec::new()).is_ok()
+        );
 
         let head_g1 = sample_head(
             &relay,
@@ -1438,7 +1857,14 @@ mod tests {
             },
         );
         assert!(matches!(
-            validate_cas_next(Some(&head_g1), &create_cmd, 1_000, false, |_| None),
+            validate_cas_next(
+                Some(&head_g1),
+                &create_cmd,
+                1_000,
+                false,
+                |_| None,
+                |_| Vec::new()
+            ),
             Err(TaskLeaseError::CasConflict(_))
         ));
 
@@ -1452,12 +1878,20 @@ mod tests {
                 vec!["task", "fix-1"],
                 vec!["g", "2"],
                 vec!["prev", &prev1],
-                vec!["lease_seconds", "1800"],
+                vec!["lease", "1800"],
             ],
-            "",
+            "{}",
         );
         let claim_cmd = validate_command_event(&claim_ev).expect("valid claim");
-        assert!(validate_cas_next(Some(&head_g1), &claim_cmd, 1_000, false, |_| None).is_ok());
+        assert!(validate_cas_next(
+            Some(&head_g1),
+            &claim_cmd,
+            1_000,
+            false,
+            |_| None,
+            |_| Vec::new()
+        )
+        .is_ok());
 
         let head_g2 = sample_head(
             &relay,
@@ -1475,7 +1909,14 @@ mod tests {
         );
         // Stale claim against g=1 now collides with g=2.
         assert!(matches!(
-            validate_cas_next(Some(&head_g2), &claim_cmd, 1_500, false, |_| None),
+            validate_cas_next(
+                Some(&head_g2),
+                &claim_cmd,
+                1_500,
+                false,
+                |_| None,
+                |_| Vec::new()
+            ),
             Err(TaskLeaseError::CasConflict(_))
         ));
 
@@ -1489,16 +1930,31 @@ mod tests {
                 vec!["task", "fix-1"],
                 vec!["g", "3"],
                 vec!["prev", &prev2],
-                vec!["lease_seconds", "900"],
+                vec!["lease", "900"],
             ],
-            "",
+            "{}",
         );
         let bob_claim = validate_command_event(&bob_claim_ev).expect("bob claim");
         assert!(matches!(
-            validate_cas_next(Some(&head_g2), &bob_claim, 2_000, false, |_| None),
+            validate_cas_next(
+                Some(&head_g2),
+                &bob_claim,
+                2_000,
+                false,
+                |_| None,
+                |_| Vec::new()
+            ),
             Err(TaskLeaseError::InvalidTransition(_))
         ));
-        assert!(validate_cas_next(Some(&head_g2), &bob_claim, 2_801, false, |_| None).is_ok());
+        assert!(validate_cas_next(
+            Some(&head_g2),
+            &bob_claim,
+            2_801,
+            false,
+            |_| None,
+            |_| Vec::new()
+        )
+        .is_ok());
 
         // Non-holder cannot renew or release (unless admin for release).
         let bob_renew = validate_command_event(&signed(
@@ -1509,13 +1965,20 @@ mod tests {
                 vec!["task", "fix-1"],
                 vec!["g", "3"],
                 vec!["prev", &prev2],
-                vec!["lease_seconds", "900"],
+                vec!["lease", "900"],
             ],
-            "",
+            "{}",
         ))
         .expect("renew");
         assert!(matches!(
-            validate_cas_next(Some(&head_g2), &bob_renew, 2_000, true, |_| None),
+            validate_cas_next(
+                Some(&head_g2),
+                &bob_renew,
+                2_000,
+                true,
+                |_| None,
+                |_| Vec::new()
+            ),
             Err(TaskLeaseError::InvalidTransition(_))
         ));
         let bob_release = validate_command_event(&signed(
@@ -1527,11 +1990,27 @@ mod tests {
                 vec!["g", "3"],
                 vec!["prev", &prev2],
             ],
-            "",
+            "{}",
         ))
         .expect("release");
-        assert!(validate_cas_next(Some(&head_g2), &bob_release, 2_000, false, |_| None).is_err());
-        assert!(validate_cas_next(Some(&head_g2), &bob_release, 2_000, true, |_| None).is_ok());
+        assert!(validate_cas_next(
+            Some(&head_g2),
+            &bob_release,
+            2_000,
+            false,
+            |_| None,
+            |_| Vec::new()
+        )
+        .is_err());
+        assert!(validate_cas_next(
+            Some(&head_g2),
+            &bob_release,
+            2_000,
+            true,
+            |_| None,
+            |_| Vec::new()
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1575,5 +2054,826 @@ mod tests {
         assert!(is_ready(&head, 1_000, |_| Some(ItemStatus::Task(
             TaskStatus::Done
         ))));
+    }
+    #[test]
+    fn payload_status_fields_are_strict() {
+        assert!(validate_task_payload(
+            r#"{"title":"Ok","mr_url":"https://forge.example/mr/1"}"#,
+            TaskStatus::Open
+        )
+        .is_err());
+        assert!(validate_task_payload(r#"{"title":"Ok"}"#, TaskStatus::Review).is_err());
+        assert!(validate_task_payload(
+            r#"{"title":"Ok","mr_url":"https://forge.example/mr/1"}"#,
+            TaskStatus::Review
+        )
+        .is_ok());
+        assert!(validate_task_payload(
+            r#"{"title":"Ok","blocker":"Waiting"}"#,
+            TaskStatus::Blocked
+        )
+        .is_ok());
+        assert!(
+            validate_task_payload(r#"{"title":"Ok","blocker":"Waiting"}"#, TaskStatus::Done)
+                .is_err()
+        );
+        assert!(validate_task_payload(r#"{"title":"Ok"}"#, TaskStatus::Done).is_ok());
+        assert!(validate_task_payload(r#"{"title":"Ok"}"#, TaskStatus::Cancelled).is_ok());
+
+        let open = r#"{"title":"Q","question":"Q?","options":["A","B"]}"#;
+        assert!(validate_decision_payload(open, DecisionStatus::Open).is_ok());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"],"answer":"A"}"#,
+            DecisionStatus::Open
+        )
+        .is_err());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"],"reason":"x"}"#,
+            DecisionStatus::Open
+        )
+        .is_err());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"]}"#,
+            DecisionStatus::Answered
+        )
+        .is_err());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"],"answer":"A"}"#,
+            DecisionStatus::Answered
+        )
+        .is_ok());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"]}"#,
+            DecisionStatus::Superseded
+        )
+        .is_err());
+        assert!(validate_decision_payload(
+            r#"{"title":"Q","question":"Q?","options":["A"],"reason":"x"}"#,
+            DecisionStatus::Superseded
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn command_tags_and_content_are_strict() {
+        let alice = Keys::generate();
+        let channel = Uuid::new_v4();
+        let ch = channel.to_string();
+        let prev = EventId::all_zeros().to_hex();
+        let command = |kind: u32, extra: Vec<(&str, &str)>, content: &str| {
+            let mut tags = vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["g", "2"],
+                vec!["prev", prev.as_str()],
+            ];
+            for (name, value) in extra {
+                tags.push(vec![name, value]);
+            }
+            signed(&alice, kind, tags, content)
+        };
+
+        assert!(
+            validate_command_event(&command(KIND_TASK_CLAIM, vec![("lease", "1800")], "{}"))
+                .is_ok()
+        );
+        assert!(matches!(
+            validate_command_event(&command(
+                KIND_TASK_CLAIM,
+                vec![("lease_seconds", "1800")],
+                "{}"
+            )),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        assert!(validate_command_event(&command(
+            KIND_TASK_CLAIM,
+            vec![("lease", "1800"), ("takeover", "1")],
+            "{}"
+        ))
+        .is_ok());
+        assert!(matches!(
+            validate_command_event(&command(
+                KIND_TASK_CLAIM,
+                vec![("lease", "1800"), ("takeover", "true")],
+                "{}"
+            )),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        assert!(matches!(
+            validate_command_event(&command(
+                KIND_TASK_CLAIM,
+                vec![("lease", "1800")],
+                r#"{"x":1}"#
+            )),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(matches!(
+            validate_command_event(&command(
+                KIND_TASK_CLAIM,
+                vec![("lease", "1800"), ("status", "claimed")],
+                "{}"
+            )),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        assert!(
+            validate_command_event(&command(KIND_TASK_RENEW, vec![("lease", "1800")], "{}"))
+                .is_ok()
+        );
+        assert!(matches!(
+            validate_command_event(&command(
+                KIND_TASK_RENEW,
+                vec![("lease", "1800")],
+                r#"{"x":1}"#
+            )),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(validate_command_event(&command(KIND_TASK_RELEASE, vec![], "{}")).is_ok());
+        assert!(matches!(
+            validate_command_event(&command(KIND_TASK_RELEASE, vec![], r#"{"x":1}"#)),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+
+        let create = |content: &str| {
+            signed(
+                &alice,
+                KIND_TASK_CREATE,
+                vec![
+                    vec!["h", ch.as_str()],
+                    vec!["task", "t"],
+                    vec!["type", "task"],
+                    vec!["g", "1"],
+                ],
+                content,
+            )
+        };
+        assert!(matches!(
+            validate_command_event(&create(
+                r#"{"title":"x","mr_url":"https://forge.example/mr/1"}"#
+            )),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(validate_command_event(&create(r#"{"title":"x","shape":"ship"}"#)).is_ok());
+
+        let create_with_prev = signed(
+            &alice,
+            KIND_TASK_CREATE,
+            vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["type", "task"],
+                vec!["g", "1"],
+                vec!["prev", prev.as_str()],
+            ],
+            r#"{"title":"x","shape":"ship"}"#,
+        );
+        assert!(matches!(
+            validate_command_event(&create_with_prev),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+
+        let decision_create = signed(
+            &alice,
+            KIND_TASK_CREATE,
+            vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["type", "decision"],
+                vec!["g", "1"],
+            ],
+            r#"{"title":"Q","question":"Q?","options":["A"],"answer":"A"}"#,
+        );
+        assert!(matches!(
+            validate_command_event(&decision_create),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+    }
+
+    #[test]
+    fn head_tags_and_payload_status_fields_are_strict() {
+        let relay = Keys::generate();
+        let actor = Keys::generate();
+        let channel = Uuid::new_v4();
+        let ch = channel.to_string();
+        let d = head_d_tag(channel, "t");
+        let cmd = EventId::all_zeros().to_hex();
+        let actor_hex = actor.public_key().to_hex();
+        let head_event = |status: &str, extra: Vec<(&str, &str)>, content: &str| {
+            let mut tags = vec![
+                vec!["h", ch.as_str()],
+                vec!["d", d.as_str()],
+                vec!["task", "t"],
+                vec!["type", "task"],
+                vec!["g", "1"],
+                vec!["status", status],
+                vec!["cmd", cmd.as_str()],
+                vec!["actor", actor_hex.as_str()],
+                vec!["creator", actor_hex.as_str()],
+            ];
+            for (name, value) in extra {
+                tags.push(vec![name, value]);
+            }
+            signed(&relay, KIND_TASK_HEAD, tags, content)
+        };
+
+        assert!(matches!(
+            validate_head_event(&head_event(
+                "open",
+                vec![("unexpected", "x")],
+                r#"{"title":"x","shape":"ship"}"#
+            )),
+            Err(TaskLeaseError::InvalidTag(_))
+        ));
+        assert!(matches!(
+            validate_head_event(&head_event(
+                "open",
+                vec![],
+                r#"{"title":"x","mr_url":"https://forge.example/mr/1"}"#
+            )),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(matches!(
+            validate_head_event(&head_event(
+                "review",
+                vec![],
+                r#"{"title":"x","shape":"ship"}"#
+            )),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(validate_head_event(&head_event(
+            "review",
+            vec![],
+            r#"{"title":"x","shape":"ship","mr_url":"https://forge.example/mr/1"}"#
+        ))
+        .is_ok());
+        assert!(matches!(
+            validate_head_event(&head_event("blocked", vec![], r#"{"title":"x"}"#)),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+        assert!(validate_head_event(&head_event(
+            "blocked",
+            vec![],
+            r#"{"title":"x","blocker":"waiting"}"#
+        ))
+        .is_ok());
+    }
+
+    #[test]
+    fn transition_and_update_payloads_are_strict() {
+        assert!(
+            validate_transition_payload(r#"{"blocker":"waiting"}"#, ItemType::Task, "blocked")
+                .is_ok()
+        );
+        assert!(
+            validate_transition_payload(r#"{"title":"x"}"#, ItemType::Task, "blocked").is_err()
+        );
+        assert!(validate_transition_payload(
+            r#"{"mr_url":"https://forge.example/mr/1"}"#,
+            ItemType::Task,
+            "review"
+        )
+        .is_ok());
+        assert!(validate_transition_payload("{}", ItemType::Task, "review").is_err());
+        assert!(validate_transition_payload("{}", ItemType::Task, "done").is_ok());
+        assert!(validate_transition_payload("{}", ItemType::Task, "open").is_ok());
+        assert!(validate_transition_payload("{}", ItemType::Task, "cancelled").is_ok());
+        assert!(
+            validate_transition_payload(r#"{"answer":"A"}"#, ItemType::Decision, "answered")
+                .is_ok()
+        );
+        assert!(
+            validate_transition_payload(r#"{"title":"x"}"#, ItemType::Decision, "answered")
+                .is_err()
+        );
+        assert!(
+            validate_transition_payload(r#"{"reason":"x"}"#, ItemType::Decision, "superseded")
+                .is_ok()
+        );
+        assert!(validate_task_update_payload(r#"{"title":"x"}"#).is_ok());
+        assert!(validate_task_update_payload(r#"{"title":"x","shape":"ship"}"#).is_err());
+        assert!(validate_decision_update_payload(
+            r#"{"title":"x","question":"q","options":["a"]}"#
+        )
+        .is_ok());
+        assert!(validate_decision_update_payload(
+            r#"{"title":"x","question":"q","options":["a"],"answer":"a"}"#
+        )
+        .is_err());
+    }
+    #[test]
+    fn cas_transitions_and_updates_enforce_dependency_and_ownership_rules() {
+        let relay = Keys::generate();
+        let alice = Keys::generate();
+        let bob = Keys::generate();
+        let channel = Uuid::new_v4();
+        let ch = channel.to_string();
+        let command = |actor: &Keys,
+                       kind: u32,
+                       g: u64,
+                       prev: &str,
+                       extra: Vec<(&str, &str)>,
+                       content: &str|
+         -> TaskCommand {
+            let g_str = g.to_string();
+            let mut tags = vec![
+                vec!["h", ch.as_str()],
+                vec!["task", "t"],
+                vec!["g", &g_str],
+                vec!["prev", prev],
+            ];
+            for (name, value) in extra {
+                tags.push(vec![name, value]);
+            }
+            let event = signed(actor, kind, tags, content);
+            validate_command_event(&event).expect("valid command")
+        };
+        fn no_deps(_: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn cycle_graph(id: &str) -> Vec<String> {
+            if id == "b" {
+                vec!["t".to_string()]
+            } else {
+                Vec::new()
+            }
+        }
+
+        let head_open = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 1,
+                prev: None,
+                status: "open",
+                holder: None,
+                lease_until: None,
+                deps: &[],
+            },
+        );
+        let prev_open = head_open.event_id.to_hex();
+
+        let noop = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            2,
+            &prev_open,
+            vec![("status", "open")],
+            "{}",
+        );
+        assert!(matches!(
+            validate_cas_next(Some(&head_open), &noop, 1_000, false, |_| None, no_deps),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+
+        let block = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            2,
+            &prev_open,
+            vec![("status", "blocked")],
+            r#"{"blocker":"waiting"}"#,
+        );
+        assert!(
+            validate_cas_next(Some(&head_open), &block, 1_000, false, |_| None, no_deps).is_ok()
+        );
+
+        let review = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            2,
+            &prev_open,
+            vec![("status", "review")],
+            r#"{"mr_url":"https://forge.example/mr/1"}"#,
+        );
+        assert!(
+            validate_cas_next(Some(&head_open), &review, 1_000, false, |_| None, no_deps).is_ok()
+        );
+
+        let head_dep = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 1,
+                prev: None,
+                status: "open",
+                holder: None,
+                lease_until: None,
+                deps: &["dep"],
+            },
+        );
+        let prev_dep = head_dep.event_id.to_hex();
+        let done = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            2,
+            &prev_dep,
+            vec![("status", "done")],
+            "{}",
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_dep),
+                &done,
+                1_000,
+                false,
+                |d| match d {
+                    "dep" => Some(ItemStatus::Task(TaskStatus::Claimed)),
+                    _ => None,
+                },
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+        assert!(validate_cas_next(
+            Some(&head_dep),
+            &done,
+            1_000,
+            false,
+            |_| Some(ItemStatus::Task(TaskStatus::Done)),
+            no_deps
+        )
+        .is_ok());
+
+        let review_dep = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            2,
+            &prev_dep,
+            vec![("status", "review")],
+            r#"{"mr_url":"https://forge.example/mr/1"}"#,
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_dep),
+                &review_dep,
+                1_000,
+                false,
+                |d| match d {
+                    "dep" => Some(ItemStatus::Task(TaskStatus::Claimed)),
+                    _ => None,
+                },
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+        assert!(validate_cas_next(
+            Some(&head_dep),
+            &review_dep,
+            1_000,
+            false,
+            |_| Some(ItemStatus::Task(TaskStatus::Done)),
+            no_deps
+        )
+        .is_ok());
+
+        let head_blocked = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 2,
+                prev: Some(head_open.event_id),
+                status: "blocked",
+                holder: None,
+                lease_until: None,
+                deps: &[],
+            },
+        );
+        let prev_blocked = head_blocked.event_id.to_hex();
+        let reopen = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            3,
+            &prev_blocked,
+            vec![("status", "open")],
+            "{}",
+        );
+        assert!(validate_cas_next(
+            Some(&head_blocked),
+            &reopen,
+            1_000,
+            false,
+            |_| None,
+            no_deps
+        )
+        .is_ok());
+
+        let head_review = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 2,
+                prev: Some(head_open.event_id),
+                status: "review",
+                holder: None,
+                lease_until: None,
+                deps: &[],
+            },
+        );
+        let prev_review = head_review.event_id.to_hex();
+        let reopen_review = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            3,
+            &prev_review,
+            vec![("status", "open")],
+            "{}",
+        );
+        assert!(validate_cas_next(
+            Some(&head_review),
+            &reopen_review,
+            1_000,
+            false,
+            |_| None,
+            no_deps
+        )
+        .is_ok());
+
+        let head_claimed = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 2,
+                prev: Some(head_open.event_id),
+                status: "claimed",
+                holder: Some(alice.public_key()),
+                lease_until: Some(2_800),
+                deps: &[],
+            },
+        );
+        let prev_claimed = head_claimed.event_id.to_hex();
+        let open_from_claimed = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            3,
+            &prev_claimed,
+            vec![("status", "open")],
+            "{}",
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_claimed),
+                &open_from_claimed,
+                2_000,
+                false,
+                |_| None,
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+
+        let blocked_by_bob = command(
+            &bob,
+            KIND_TASK_TRANSITION,
+            3,
+            &prev_claimed,
+            vec![("status", "blocked")],
+            r#"{"blocker":"waiting"}"#,
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_claimed),
+                &blocked_by_bob,
+                2_000,
+                false,
+                |_| None,
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+        assert!(validate_cas_next(
+            Some(&head_claimed),
+            &blocked_by_bob,
+            2_801,
+            false,
+            |_| None,
+            no_deps
+        )
+        .is_ok());
+        let blocked_by_alice = command(
+            &alice,
+            KIND_TASK_TRANSITION,
+            3,
+            &prev_claimed,
+            vec![("status", "blocked")],
+            r#"{"blocker":"waiting"}"#,
+        );
+        assert!(validate_cas_next(
+            Some(&head_claimed),
+            &blocked_by_alice,
+            2_000,
+            false,
+            |_| None,
+            no_deps
+        )
+        .is_ok());
+
+        let claim_takeover = command(
+            &alice,
+            KIND_TASK_CLAIM,
+            2,
+            &prev_open,
+            vec![("lease", "1800"), ("takeover", "1")],
+            "{}",
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_open),
+                &claim_takeover,
+                1_000,
+                false,
+                |_| None,
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+        let claim = command(
+            &alice,
+            KIND_TASK_CLAIM,
+            2,
+            &prev_open,
+            vec![("lease", "1800")],
+            "{}",
+        );
+        assert!(
+            validate_cas_next(Some(&head_open), &claim, 1_000, false, |_| None, no_deps).is_ok()
+        );
+        let claim_blocked_takeover = command(
+            &alice,
+            KIND_TASK_CLAIM,
+            3,
+            &prev_blocked,
+            vec![("lease", "1800"), ("takeover", "1")],
+            "{}",
+        );
+        assert!(validate_cas_next(
+            Some(&head_blocked),
+            &claim_blocked_takeover,
+            1_000,
+            false,
+            |_| None,
+            no_deps
+        )
+        .is_ok());
+        let claim_blocked = command(
+            &alice,
+            KIND_TASK_CLAIM,
+            3,
+            &prev_blocked,
+            vec![("lease", "1800")],
+            "{}",
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_blocked),
+                &claim_blocked,
+                1_000,
+                false,
+                |_| None,
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+
+        let update = command(
+            &alice,
+            KIND_TASK_UPDATE,
+            2,
+            &prev_open,
+            vec![],
+            r#"{"title":"new"}"#,
+        );
+        assert!(
+            validate_cas_next(Some(&head_open), &update, 1_000, false, |_| None, no_deps).is_ok()
+        );
+        let update_bad = command(
+            &alice,
+            KIND_TASK_UPDATE,
+            2,
+            &prev_open,
+            vec![],
+            r#"{"title":"new","shape":"ship"}"#,
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_open),
+                &update_bad,
+                1_000,
+                false,
+                |_| None,
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidPayload(_))
+        ));
+
+        let update_cycle = command(
+            &alice,
+            KIND_TASK_UPDATE,
+            2,
+            &prev_open,
+            vec![("dep", "b")],
+            r#"{"title":"new"}"#,
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_open),
+                &update_cycle,
+                1_000,
+                false,
+                |d| match d {
+                    "b" => Some(ItemStatus::Task(TaskStatus::Open)),
+                    _ => None,
+                },
+                cycle_graph
+            ),
+            Err(TaskLeaseError::CycleDetected(_))
+        ));
+        assert!(validate_cas_next(
+            Some(&head_open),
+            &update_cycle,
+            1_000,
+            false,
+            |d| match d {
+                "b" => Some(ItemStatus::Task(TaskStatus::Open)),
+                _ => None,
+            },
+            |_| Vec::new()
+        )
+        .is_ok());
+
+        let head_claimed_dep = sample_head(
+            &relay,
+            &alice,
+            channel,
+            HeadSpec {
+                task_id: "t",
+                g: 2,
+                prev: Some(head_open.event_id),
+                status: "claimed",
+                holder: Some(alice.public_key()),
+                lease_until: Some(2_800),
+                deps: &["dep"],
+            },
+        );
+        let prev_claimed_dep = head_claimed_dep.event_id.to_hex();
+        let update_keep_dep = command(
+            &alice,
+            KIND_TASK_UPDATE,
+            3,
+            &prev_claimed_dep,
+            vec![("dep", "dep")],
+            r#"{"title":"new"}"#,
+        );
+        assert!(matches!(
+            validate_cas_next(
+                Some(&head_claimed_dep),
+                &update_keep_dep,
+                2_000,
+                false,
+                |d| match d {
+                    "dep" => Some(ItemStatus::Task(TaskStatus::Claimed)),
+                    _ => None,
+                },
+                no_deps
+            ),
+            Err(TaskLeaseError::InvalidTransition(_))
+        ));
+        assert!(validate_cas_next(
+            Some(&head_claimed_dep),
+            &update_keep_dep,
+            2_000,
+            false,
+            |_| Some(ItemStatus::Task(TaskStatus::Done)),
+            no_deps
+        )
+        .is_ok());
+        let update_clear_dep = command(
+            &alice,
+            KIND_TASK_UPDATE,
+            3,
+            &prev_claimed_dep,
+            vec![],
+            r#"{"title":"new"}"#,
+        );
+        assert!(validate_cas_next(
+            Some(&head_claimed_dep),
+            &update_clear_dep,
+            2_000,
+            false,
+            |d| match d {
+                "dep" => Some(ItemStatus::Task(TaskStatus::Claimed)),
+                _ => None,
+            },
+            no_deps
+        )
+        .is_ok());
     }
 }
