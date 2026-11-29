@@ -118,4 +118,15 @@ mod tests {
             NormalizeRelayUrlError::Fragment
         );
     }
+
+    #[test]
+    fn nested_blob_origin_is_opaque_without_stack_overflow() {
+        let nested = format!("{}https://example.com/", "blob:".repeat(10_000));
+        let url = Url::parse(&nested).expect("nested blob URL parses");
+        assert!(!url.origin().is_tuple());
+        assert_eq!(
+            normalize_relay_url(&nested).unwrap_err(),
+            NormalizeRelayUrlError::InvalidScheme
+        );
+    }
 }
