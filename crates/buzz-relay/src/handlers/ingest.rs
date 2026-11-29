@@ -4843,6 +4843,28 @@ mod postgres_tests {
     }
 
     #[test]
+    fn nip_tl_reserved_kinds_stay_rejected_at_ingest_while_dark() {
+        let dummy = make_dummy_event();
+        for kind in [
+            buzz_core::kind::KIND_TASK_CREATE,
+            buzz_core::kind::KIND_TASK_CLAIM,
+            buzz_core::kind::KIND_TASK_RENEW,
+            buzz_core::kind::KIND_TASK_RELEASE,
+            buzz_core::kind::KIND_TASK_TRANSITION,
+            buzz_core::kind::KIND_TASK_UPDATE,
+            buzz_core::kind::KIND_TASK_HEAD,
+        ] {
+            assert!(
+                required_scope_for_kind(kind, &dummy).is_err(),
+                "dark NIP-TL kind {kind} must stay rejected by required_scope_for_kind"
+            );
+        }
+        assert!(buzz_core::kind::is_relay_only_kind(
+            buzz_core::kind::KIND_TASK_HEAD
+        ));
+    }
+
+    #[test]
     fn per_kind_scope_allowlist_covers_all_migrated_kinds() {
         let dummy = make_dummy_event();
         let migrated = [
