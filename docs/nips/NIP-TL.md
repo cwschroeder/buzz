@@ -83,11 +83,11 @@ or drifting across disconnected trackers:
 
 | Kind | Range | Signer | Storage | Purpose |
 |---|---|---|---|---|
-| `9050` | Command (NIP-29 style) | Channel member | Stored (audit) or sidecarred | Create task or decision (`g=1`) |
-| `9051` | Command | Channel member | Stored (audit) or sidecarred | Claim task / acquire lease |
+| `9050` | Command (NIP-29 style) | Channel member | Stored (audit) | Create task or decision (`g=1`) |
+| `9051` | Command | Channel member | Stored (audit) | Claim task / acquire lease |
 | `9052` | Command | Current holder | Non-stream (not stored) | Renew active lease |
 | `9053` | Command | Holder or admin | Stored (audit) | Release lease back to `open` |
-| `9054` | Command | Holder, member, or admin | Stored (audit) | Transition state (`open`, `blocked`, `review`, `done`, `cancelled`, or decision answer/supersede/withdraw) |
+| `9054` | Command | Holder, admin, or any member when not `claimed` | Stored (audit) | Transition state (`open`, `blocked`, `review`, `done`, `cancelled`, or decision answer/supersede/withdraw) |
 | `9055` | Command | Creator, holder, or admin | Stored (audit) | Update mutable metadata (`title`, `dep`, `question`, `options`, `ref`, `thread`, `label`) |
 | `39010` | Addressable state (NIP-33) | Relay | Replaceable in `events` | Canonical current task/decision head |
 
@@ -185,8 +185,9 @@ For `type = "decision"`:
 
 Command events carry the transition request; the relay validates it and derives
 the head. A command MUST use only the tags listed for its kind; unknown tags
-are rejected. Relay-derived head tags (`cmd`, `actor`, `holder`,
-`lease_until`, `holder_owner`, `creator`) MUST NOT appear in a command.
+are rejected. A command whose `status` equals the current head `status` is
+rejected. Relay-derived head tags (`cmd`, `actor`, `holder`, `lease_until`,
+`holder_owner`, `creator`) MUST NOT appear in a command.
 
 | Command | Required tags | Optional tags | Content |
 |---|---|---|---|
