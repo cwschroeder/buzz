@@ -75,6 +75,9 @@ overrides:
   "source-map-js@1.2.1": 1.2.2 # GHSA-68fv-2mgg-jv7q
   "vite@8.0.16": 8.1.6 # GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-9jrq-w75r-8gcw, GHSA-r825-w8mm-5pxw, GHSA-rq7h-c2jc-7f22
   "zod@4.4.3": 4.6.7 # GHSA-mrhx-c7xc-m3w5
+  # jsdom 27.4.0 pins ws 8.21.1 exactly; the override matches only that
+  # vulnerable version. Removable once jsdom resolves ws >=8.23.0 on its own.
+  "ws@8.21.1": 8.23.0 # GHSA-37g9-w4hg-h9qr
   # One linkifyjs instance everywhere: @tiptap/extension-link 3.32.0 asks for
   # ^4.3.3 (resolves 4.4.0) while desktop floated 4.3.2. Link's onCreate
   # registers the buzz protocol in ITS copy; the app's `find` reads another —
