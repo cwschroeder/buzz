@@ -497,6 +497,7 @@ mod tests {
         ContainerStatus, PodStatus,
     };
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+    use k8s_openapi::jiff::Timestamp;
     use std::cell::RefCell;
     use std::future::Future;
     use std::pin::pin;
@@ -1057,7 +1058,7 @@ mod tests {
         let id = identity();
         let cfg = config();
         let mut dying = our_pod(&id, &cfg, Some(running()));
-        dying.metadata.deletion_timestamp = Some(Time(Utc::now()));
+        dying.metadata.deletion_timestamp = Some(Time(Timestamp::now()));
         let fake = Fake::default().with_pod(dying);
         fake.on_poll.borrow_mut().push({
             let name = id.pod_name();
