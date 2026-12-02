@@ -105,7 +105,7 @@ pub fn plan(
                 // No server-assigned timestamp means no age proof. Skip.
                 continue;
             };
-            if (now - created.0).num_seconds() >= ORPHAN_SECRET_MIN_AGE_SECS {
+            if now.timestamp() - created.0.as_second() >= ORPHAN_SECRET_MIN_AGE_SECS {
                 plan.secrets.push(name.to_string());
             }
         }
@@ -120,6 +120,7 @@ mod tests {
     use crate::naming::{ANNOTATION_PUBKEY_FULL, LABEL_MANAGED_BY};
     use k8s_openapi::api::core::v1::{Container, EnvFromSource, PodSpec, SecretEnvSource};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
+    use k8s_openapi::jiff::Timestamp;
     use std::collections::BTreeMap;
 
     fn identity() -> AgentIdentity {
@@ -176,7 +177,9 @@ mod tests {
                     .into_iter()
                     .collect::<BTreeMap<_, _>>(),
                 ),
-                creation_timestamp: Some(Time(now - chrono::Duration::seconds(age_secs))),
+                creation_timestamp: Some(Time(
+                    Timestamp::from_second(now.timestamp() - age_secs).expect("test timestamp"),
+                )),
                 ..Default::default()
             },
             ..Default::default()
