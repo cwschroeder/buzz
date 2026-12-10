@@ -426,28 +426,28 @@ pub const KIND_MODERATION_RESOLVE_REPORT: u32 = 9044;
 // Reserved dark in Phase 1: relay ingest rejects these kinds until the
 // transactional CAS handler is enabled.
 /// NIP-TL: Create a channel-scoped task or decision (`g=1`).
-pub const KIND_TASK_CREATE: u32 = 9050;
+pub const KIND_TASK_CREATE: u32 = 9080;
 /// NIP-TL: Atomically claim an open or expired task and acquire a lease.
-pub const KIND_TASK_CLAIM: u32 = 9051;
+pub const KIND_TASK_CLAIM: u32 = 9081;
 /// NIP-TL: Renew an active task lease held by the caller.
-pub const KIND_TASK_RENEW: u32 = 9052;
+pub const KIND_TASK_RENEW: u32 = 9082;
 /// NIP-TL: Release a held task lease back to `open`.
-pub const KIND_TASK_RELEASE: u32 = 9053;
+pub const KIND_TASK_RELEASE: u32 = 9083;
 /// NIP-TL: Transition a task (`blocked`/`review`/`done`/`cancelled`) or decision
 /// (`answered`/`superseded`/`withdrawn`).
-pub const KIND_TASK_TRANSITION: u32 = 9054;
+pub const KIND_TASK_TRANSITION: u32 = 9084;
 /// NIP-TL: Update mutable metadata (`title`, `dep`, `ref`, `thread`) on a non-terminal item.
-pub const KIND_TASK_UPDATE: u32 = 9055;
+pub const KIND_TASK_UPDATE: u32 = 9085;
 
 /// NIP-TL: Relay-signed canonical addressable head for a channel task or decision.
 ///
-/// Keyed by `(relay_pubkey, 39010, "<channel_uuid>:<task_id>")`. Client
+/// Keyed by `(relay_pubkey, 39080, "<channel_uuid>:<task_id>")`. Client
 /// submissions are always rejected (`is_relay_only_kind`). See `docs/nips/NIP-TL.md`.
-pub const KIND_TASK_HEAD: u32 = 39010;
+pub const KIND_TASK_HEAD: u32 = 39080;
 
-/// Returns `true` for NIP-TL task/decision command kinds (9050–9055).
+/// Returns `true` for NIP-TL task/decision command kinds (9080–9085).
 ///
-/// The canonical route check — use this instead of scattering `9050..=9055`
+/// The canonical route check — use this instead of scattering `9080..=9085`
 /// matches across ingest and dispatch.
 pub const fn is_task_command_kind(kind: u32) -> bool {
     matches!(
@@ -1029,7 +1029,7 @@ const _: () = assert!(!is_ephemeral(KIND_REPORT));
 const _: () = assert!(is_moderation_command_kind(KIND_MODERATION_BAN));
 const _: () = assert!(is_moderation_command_kind(KIND_MODERATION_RESOLVE_REPORT));
 const _: () = assert!(!is_moderation_command_kind(KIND_REPORT));
-// NIP-TL kinds: 9050–9055 are member-signed commands, 39010 is a relay-only
+// NIP-TL kinds: 9080–9085 are member-signed commands, 39080 is a relay-only
 // NIP-33 addressable head.
 const _: () = assert!(KIND_TASK_CREATE <= u16::MAX as u32);
 const _: () = assert!(KIND_TASK_UPDATE <= u16::MAX as u32);
