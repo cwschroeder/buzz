@@ -18,10 +18,26 @@ ignore = [
     # paste 1.0.15 — unmaintained. Transitive dep: mesh-llm → iroh → netlink-* → paste.
     # No safe upgrade available; tracked for upstream (iroh/netlink) replacement.
     { id = "RUSTSEC-2024-0436", reason = "transitive dep via mesh-llm → iroh → netlink; no upstream fix available" },
+    # quick-xml < 0.41: quadratic runtime on duplicate-attribute check (0194) and
+    # unbounded namespace-declaration allocation in NsReader (0195). Both DoS-class,
+    # requiring attacker-controlled XML. Our two locked versions only parse trusted
+    # input: 0.38.4 (rust-s3/aws-creds — responses from our own S3/MinIO endpoint)
+    # and 0.39.4 (mesh-llm → iroh → netdev → plist — local macOS system plists).
+    # Patched release (>= 0.41.0) is unreachable until rust-s3 and plist/netdev bump;
+    # remove these when upstream catches up.
+    { id = "RUSTSEC-2026-0194", reason = "transitive via rust-s3 and mesh-llm→plist; trusted-input XML only; no upstream fix available yet" },
+    { id = "RUSTSEC-2026-0195", reason = "transitive via rust-s3 and mesh-llm→plist; trusted-input XML only; no upstream fix available yet" },
+    # chrono and humantime are unmaintained, not vulnerable (chrono maintainers
+    # announced the end of maintenance; humantime wraps chrono). chrono is a
+    # direct workspace dependency of most buzz crates; humantime arrives only via
+    # buzz-mesh-smoke → mesh-llm → hf-xet → xet-runtime. No maintained release
+    # exists; removal needs a migration to `time` or `jiff`.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, not vulnerable; direct workspace dependency; removal needs a time/jiff migration" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime unmaintained, not vulnerable; via buzz-mesh-smoke → mesh-llm → xet-runtime; no maintained release" },
     # unsafe-libyaml 0.2.11 — unmaintained (repository archived 2024-03-25), not a
     # vulnerability report. Transitive dep: serde_yaml → unsafe-libyaml. The serde_yaml_ng
     # fork uses the same crate, so removing it means migrating YAML parsing in
-    # buzz-agent, buzz-persona, buzz-relay, buzz-workflow and desktop.
+    # buzz-agent, buzz-persona, buzz-relay and buzz-workflow.
     { id = "RUSTSEC-2024-0449", reason = "transitive via serde_yaml; unmaintained, not vulnerable; removal needs a YAML parser migration" },
     # NetEQ =0.8.3 declares ringbuf but its published Rust sources never use it,
     # so Consumer::skip/clear and their panic-unsafe Drop path are unreachable.
@@ -29,18 +45,28 @@ ignore = [
     # Keep the exact NetEQ pin and the wrapper ban below together. Re-audit or
     # remove this exception when NetEQ removes/updates the unused dependency.
     { id = "RUSTSEC-2026-0293", reason = "unused dependency of audited, exactly pinned neteq 0.8.3; no Rust references to ringbuf; other consumers forbidden by bans.deny" },
-    # zip 8.6.0 < 9: extraction keeps setuid/setgid bits (0367), creates
-    # symlinks that escape the destination (0368), applies permissions through
-    # symlinks (0369), and aborts the process when sizing a symlink target from
-    # an attacker-declared length (0429). Only path: buzz-mesh-smoke → mesh-llm v0.76.2 →
-    # mesh-llm-host-runtime / mesh-llm-plugin-manager / mesh-llm-system → zip 8.
-    # mesh-llm's zip readers copy entries manually and never call
-    # ZipArchive::extract; recheck if that changes. Remove on the mesh-llm bump
-    # that ships Mesh-LLM/mesh-llm#2471.
-    { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; manual entry copy, never extracts; fix in unreleased mesh-llm#2471" },
-    { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; manual entry copy, never extracts; fix in unreleased mesh-llm#2471" },
-    { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; manual entry copy, never extracts; fix in unreleased mesh-llm#2471" },
-    { id = "RUSTSEC-2026-0429", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; manual entry copy, never extracts; fix in unreleased mesh-llm#2471" },
+    # zip 8.6.0 < 9 advisories. Only path: buzz-mesh-smoke → mesh-llm v0.76.2 →
+    # mesh-llm-host-runtime / mesh-llm-plugin-manager / mesh-llm-system → zip 8,
+    # built with only the `deflate` feature. mesh-llm reads archives only through
+    # ZipArchive and copies entries by hand, so none of the affected paths run:
+    # - extract() keeps setuid/setgid bits (0367), creates escaping symlinks
+    #   (0368, 0546), and applies permissions through symlinks (0369);
+    # - symlink target sizing aborts on a crafted length (0429);
+    # - AES entries can be altered without error (0545; `aes-crypto` is off);
+    # - `legacy-zip` preallocation aborts (0547; feature is off);
+    # - ZipStreamReader and ZipArchive can disagree on names (0548; no
+    #   ZipStreamReader use).
+    # mesh-llm v0.79.0 ships zip 9.0.5, but that release drops mesh-llm-sdk's
+    # `client` feature, so the bump needs an SDK migration in buzz-mesh-smoke and
+    # desktop. Remove these on that bump; recheck if mesh-llm starts extracting.
+    { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0429", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0545", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0546", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0547", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
+    { id = "RUSTSEC-2026-0548", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
     # zbus 5 D-Bus crates (zvariant, zbus_names, zvariant_derive) — unmaintained,
     # not vulnerable. Only path: buzz-mesh-smoke → mesh-llm → keyring 4 →
     # zbus-secret-service-keyring-store / secret-service 5 → zbus 5.
@@ -48,6 +74,12 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant via buzz-mesh-smoke → mesh-llm → keyring 4 → secret-service 5 → zbus 5; unmaintained, not vulnerable" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names via buzz-mesh-smoke → mesh-llm → keyring 4 → secret-service 5 → zbus 5; unmaintained, not vulnerable" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive via buzz-mesh-smoke → mesh-llm → keyring 4 → secret-service 5 → zbus 5; unmaintained, not vulnerable" },
+    # curve25519-dalek 4.1.3 comes via crypto_box 0.9 from the mesh-llm crates,
+    # which require ^4 (the 5.x copy is bumped to the patched 5.1.0). For
+    # 4.0.0-4.1.3 the affected AVX-512 backend is only used on nightly; we build
+    # on stable (rust-toolchain.toml). Remove once mesh-llm moves to a crypto_box
+    # on curve25519-dalek >=5.1.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via crypto_box (mesh-llm); the affected AVX-512 backend is only compiled on nightly and the workspace builds on stable" },
 ]
 
 [licenses]
@@ -71,7 +103,7 @@ allow = [
     # minicbor's permissive, OSI-approved license. Used for strict App Attest
     # assertion CBOR parsing and also transitively by appattest.
     "BlueOak-1.0.0",
-    # bzip2/libbzip2's permissive BSD-like license. New via desktop zip/bzip2
+    # bzip2/libbzip2's permissive BSD-like license. Reached via zip/bzip2
     # transitive deps; compatible with Apache-2.0 distribution.
     "bzip2-1.0.6",
 ]
@@ -110,11 +142,6 @@ license-files = []
 [[licenses.clarify]]
 crate = "mesh-mixture-of-agents"
 expression = "MIT OR Apache-2.0"
-license-files = []
-
-[[licenses.clarify]]
-crate = "buzz-desktop"
-expression = "Apache-2.0"
 license-files = []
 
 [licenses.private]

@@ -3,6 +3,13 @@ use super::*;
 use crate::test_support::PausingProxy;
 use sqlx::{pool::PoolConnection, ConnectOptions, Postgres};
 
+/// Production pool budgets are sized for a warm relay pod, not for a test
+/// lane whose first wave dials cold through [`PausingProxy`] while every other
+/// worker clones its database. `connect_writer_pool` and `connect_with` dial
+/// eagerly under `acquire_timeout`, so the budget must cover a loaded first
+/// connection (the lane budget #9273 chose), not only a steady-state checkout.
+const TEST_LANE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
+
 async fn writer_pool(max: u32, min: u32) -> (PgPool, PausingProxy, ScratchDb) {
     let scratch = ScratchDb::create(&crate::test_support::database_url(), "release").await;
     let options: sqlx::postgres::PgConnectOptions = scratch.url().parse().unwrap();
@@ -16,6 +23,7 @@ async fn writer_pool(max: u32, min: u32) -> (PgPool, PausingProxy, ScratchDb) {
         database_url: proxied,
         max_connections: max,
         min_connections: min,
+        acquire_timeout_secs: TEST_LANE_ACQUIRE_TIMEOUT.as_secs(),
         ..DbConfig::default()
     })
     .await
@@ -187,6 +195,7 @@ async fn silence_after_release_hook_does_not_strand_sqlx_ping() {
     let first = std::sync::atomic::AtomicBool::new(true);
     let pool = Db::read_pool_options(1)
         .min_connections(0)
+        .acquire_timeout(TEST_LANE_ACQUIRE_TIMEOUT)
         .after_release(move |conn, _| {
             let proxy = hook_proxy.clone();
             let stall = first.swap(false, std::sync::atomic::Ordering::SeqCst);
@@ -205,6 +214,59 @@ async fn silence_after_release_hook_does_not_strand_sqlx_ping() {
     drop(pool.acquire().await.unwrap());
     proxy.wait_for_held_sessions(1).await;
     await_capacity(&pool, 0).await;
+    fresh_query(&pool).await;
+    pool.close().await;
+}
+
+/// A cohort that warms in a burst and then serves only a trickle of queries
+/// retires across the jitter window, not in one reaper pass, and the floor
+/// holds: the FIFO idle queue cycles every idle connection through the
+/// release check. Without the release check, sqlx's reaper closes the whole
+/// surplus in one pass at `max_lifetime`.
+#[tokio::test]
+#[ignore = "requires Postgres"]
+async fn trickle_cycles_idle_cohort_through_jittered_retirement() {
+    let scratch = ScratchDb::create(&crate::test_support::database_url(), "idle_cohort").await;
+    let pool = Db::connect_writer_pool(&DbConfig {
+        database_url: scratch.url().to_owned(),
+        max_connections: 12,
+        min_connections: 3,
+        acquire_timeout_secs: TEST_LANE_ACQUIRE_TIMEOUT.as_secs(),
+        max_lifetime_secs: 4,
+        max_lifetime_jitter_secs: 3,
+        ..DbConfig::default()
+    })
+    .await
+    .expect("production writer pool");
+    drop(hold(&pool, 12).await);
+
+    let started = std::time::Instant::now();
+    let mut previous = pool.size();
+    let mut drops = Vec::new();
+    while started.elapsed() < Duration::from_secs(6) {
+        // One short query every 20ms: far below the pool's capacity.
+        sqlx::query("SELECT 1").execute(&pool).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let size = pool.size();
+        if size < previous {
+            drops.push(started.elapsed());
+        }
+        previous = size;
+    }
+    eprintln!("idle cohort: retirement samples at {drops:?}");
+    assert!(
+        drops.len() >= 3,
+        "the cohort must retire over several releases, got {drops:?}"
+    );
+    // Retirement points are random, so a valid run can cluster: assert a
+    // spread well above the fixed-lifetime control (one reaper pass put all
+    // nine retirements within ~0.2s), not a share of the 3s window.
+    let span = drops[drops.len() - 1] - drops[0];
+    assert!(
+        span >= Duration::from_millis(500),
+        "retirements must spread beyond one reaper pass, got {drops:?}"
+    );
+    await_capacity(&pool, 3).await;
     fresh_query(&pool).await;
     pool.close().await;
 }
