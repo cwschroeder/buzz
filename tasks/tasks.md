@@ -71,3 +71,11 @@ fiel auf 404. Wiederherstellung aus dem 16:56-Dump, Verlustfenster ~16:56 bis
 | erledigt | #general als Standardkanal (`auto_join`), wirkt nur für neue Aufnahmen | `docs/DEPLOYMENT.md`, Standardkanal |
 | erledigt | `BUZZ_MEDIA_READ_MODE=shadow` auf Studio 2 | `docs/DEPLOYMENT.md`, Media-Prüfung |
 | offen | Schattenmetriken auswerten, danach über `enforce` entscheiden | `backend-upstream-20261111/README.md` |
+
+## 2026-12-11 - Relay-Update auf Upstream vom 10.12. (claude)
+
+| Status | Aufgabe | Details |
+|---|---|---|
+| erledigt | PR #22 (Upstream `e2abb74e6`, Schema 86 auf 133) und PR #23 (Sicherheitsupdates) als `c2a2d7993` auf Mac Studio 2 ausgerollt | [Prüfung und Nachweise](backend-upstream-20261210/README.md) |
+| offen | Restore eines Dumps ab Schema 133 in einem Durchgang erproben | `docs/DEPLOYMENT.md`, Dump wiederherstellen |
+| offen | Merge-Werkzeug der Fabrik für PRs über 300 Dateien | `backend-upstream-20261210/README.md`, Offen |

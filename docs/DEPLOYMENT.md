@@ -41,6 +41,8 @@ Hilfsfunktion nicht findet. Deshalb in drei Durchgängen einspielen:
 `--section=post-data`. `--disable-triggers` braucht einen Superuser; im
 Container ist `buzz` der `POSTGRES_USER`. Belegt bei der Migrationsprobe am
 01.11.2026.
+Dumps ab Schema 133 (seit 11.12.2026) enthalten keine Trigger mehr und
+sollten sich in einem Durchgang einspielen lassen; das ist noch nicht erprobt.
 
 Migrationsprobe ohne Nebenwirkungen: `buzz-admin migrate` aus demselben Stand
 gegen eine Kopie in einer Wegwerf-Instanz. Für einen Probestart des Relays
@@ -62,64 +64,51 @@ Operator-Schritt mit Backup.
 
 ## Aktiver Stand
 
-Zwei Deployments am 11.11.2026, dazu ein dritter Neustart nur für die
-Media-Einstellung um 19:22 Uhr (claude, Freigabe durch Christian am 10.11.
-„Nach Merge deployen“ und am 11.11. „dann updaten“). Den Merge macht der
-Repo-Agent der Fabrik, ausrollen darf er nicht; das übernimmt die interaktive
-Session.
+Deployment am 11.12.2026 um 20:28 Uhr (claude). Christian hat am 10.12. den
+Upstream-Abgleich beauftragt und das Ausrollen nach dem Merge freigegeben; PR #22
+hat er am 11.12. selbst gemergt, weil das Merge-Werkzeug der Fabrik den Diff
+mit 6.293 Dateien nicht abrufen kann (GitHub HTTP 406 ab 300 Dateien).
 
-- Laufzeit-Code: `ae7f9c0a2d2ba8587367104c31eed2a7e4d3fe5e`, Merge von PR #9.
-  Enthaltener Upstream: `95dd9d67d` (block/buzz vom 11.11.).
-- Build-ID `backend-20261111-studio2`, Schema 86.
-- Relay SHA-256: `05f8a05523af8e980e2cc2870a732df04285593abfffb6680c1f0570fc95aa2c`.
-- Pair-Relay SHA-256: `9dc1b281271f8690d14056081a9a421f74bece377cc031f42342fda25b7d9b1e`
-  (seit dem ersten Deployment unverändert).
-- PIDs: Relay `57311` seit dem Neustart um 19:22 Uhr (davor `41590`),
-  Pair-Relay `88961`.
-- Datenstand: beim zweiten Deployment 18:24 Uhr 43.778 Events, 137 Kanäle,
-  16 Mitglieder, vor und nach dem Neustart gleich; beim Media-Neustart
-  19:22 Uhr 43.810 Events, 137 Kanäle, 16 Mitglieder.
+- Laufzeit-Code: `c2a2d7993ac0eecc706836facf161f5c387d774c`, Merge von PR #23
+  (Sicherheitsupdates in `Cargo.lock`) auf PR #22 (`fad93c4b9`).
+  Enthaltener Upstream: `e2abb74e6` (block/buzz vom 10.12.).
+- Build-ID `backend-20261211-studio2`, Hermit-Rust 1.98.1. Schema 133
+  (Migrationen 86 auf 133 beim Start in 335 ms, keine fehlgeschlagen).
+- Relay SHA-256: `2c012402ce182d7b3bb404e7263bd48fae8504d335ce53803384462fc7b638a6`.
+- Pair-Relay SHA-256: `f06efd041ff6863324624ae466e504a1866f91c0c416a2fa49d16e3ca29fb0a9`
+  (mit ausgetauscht).
+- PIDs: Relay `97552`, Pair-Relay `97567`.
+- Datenstand vor und nach dem Neustart gleich: 58.573 Events, 152 Kanäle,
+  21 Mitglieder.
+- Ab diesem Schema gibt es keine Trigger, Funktionen und Fremdschlüssel mehr
+  (Upstream-Migrationen ab 0087).
 - Einzelheiten, Tests und neue Funktionen:
-  [Aufgabenbericht](../tasks/backend-upstream-20261111/README.md).
+  [Aufgabenbericht](../tasks/backend-upstream-20261210/README.md).
 
-Erstes Deployment, 16:45 Uhr: `04498c17001dc6c0828ba26fbe7a2b6a6f7e017a`
-(PR #8, Upstream `44b3c4823` vom 09.11.), Migrationen 69 bis 86 beim Start in
-112 ms (Startphase `db_migrate` im Relay-Log). Relay SHA-256
-`7a033106dbc84b281f8bba66f60ad1c55542f7b8feaee87e61ce53aee31bb610`, Build-ID
-`backend-20261110-studio2`. NIP-11 behält alle bisherigen Felder; neu sind
-unter anderem `buzz-unlisted-channels`, `artifacts.sync.*`,
-`artifacts.incremental.*` und `websocket_query_extensions`.
+Nachweise nach dem Neustart: nach 3 s `ready`, öffentlich ebenso; `_status`
+mit Build-ID und Quellcommit wie oben. NIP-11 behält alle Felder, neu sind
+`source_sha`, `workflow_agent_mentions`, `artifacts.summary` und die
+Erweiterungen `buzz-admin-adds`, `buzz-dm-agents`, `buzz-groups`,
+`buzz-search-from` und `buzz-solo-member-role`. Vier WebSocket-Clients nach
+einer Minute wieder verbunden. `buzz media get` eines Bilds mit der neuen CLI
+liefert dieselben Bytes (Hash wie in der URL). Lesen und Schreiben im Kanal
+`buzz` über die verteilte CLI. Im Log nur der bekannte
+`Failed to ensure partitions`.
 
-Zweites Deployment, 18:24 Uhr: `ae7f9c0a2` (PR #9, 14 weitere
-Upstream-Commits vom 10. und 11.11.), ohne Migrationen. Nur das Relay-Binary
-getauscht und neu gestartet, nach 3 s `ready`. NIP-11 unverändert gegenüber
-dem ersten Deployment.
+Backup auf Studio 2 unter
+`~/Library/Application Support/Buzz Pilot/backups/backend-20261211-c2a2d7993`:
+Dump vor den Migrationen `buzz-before-update-20261211-202809.dump`
+(54.987.179 Bytes, SHA-256
+`8d4ec3efda2eb3e673db4efd859a7a56358be02ee3e0f94f7220e02491b0bfe1`,
+`pg_restore -l` mit 812 Zeilen), alte Binaries `buzz-relay-ae7f9c0a2` und
+`buzz-pair-relay-ae7f9c0a2`, NIP-11 und `_status` davor und danach.
 
-Nachweise nach beiden Neustarts: öffentliche Readiness `ready`, `_status` mit
-Build-ID und Quellcommit wie oben, alle NIP-42-Anmeldungen erfolgreich und die
-WebSocket-Verbindungen wieder auf dem Stand davor. Authentifiziertes Lesen im
-Kanal `buzz` und `buzz media get` eines Testbilds mit gleichem Hash. Ein
-anonymer Media-GET gibt 401, weil Blossom eine Anmeldung verlangt. Im
-Log nur der bekannte `Failed to ensure partitions` (siehe offener
-Betriebspunkt oben).
-
-Backups auf Studio 2 unter `~/Library/Application Support/Buzz Pilot/backups/`:
-
-- `backend-20261111-schema86`: Dump vor den Migrationen
-  `buzz-before-update-20261111-164521.dump`, SHA-256
-  `bbc7dcfb0ab3afd500fc12770c60ca35ae484329a4e299a9d5c12dda9bd4ed5d`,
-  `pg_restore -l` mit 755 Zeilen; alte Binaries `buzz-relay-f2f76c4fa` und
-  `buzz-pair-relay-f2f76c4fa`; NIP-11 und `_status` davor.
-- `backend-20261111-ae7f9c0`: Dump `buzz-before-update-20261111-182442.dump`,
-  SHA-256 `f8c9108d4894461e1aab841ef1c84c7017b93571866a93e444310fbd38f16b8d`,
-  805 Zeilen. Gegenüber dem Dump von 16:45 Uhr kamen 50 Einträge hinzu
-  (Tabellen, Indizes und Constraints der Migrationen 69 bis 86), keiner
-  fehlt. Binaries `buzz-relay-04498c170` und `buzz-pair-relay-04498c170`.
-
-Rückweg: Auf `04498c170` reicht der Tausch des Relay-Binarys, das Schema ist
-gleich. Auf `f2f76c4fa` (Schema 68) nur über den Dump von 16:45 Uhr in drei
-Durchgängen, wie beim Stand vom 01.11. beschrieben; Schreibvorgänge seit dem
-Dump gehen verloren.
+Rückweg nur über den Dump: Die Migrationen ab 0087 sind mit `ae7f9c0a2`
+nicht verträglich. Dump einspielen in drei
+Durchgängen wie oben (der Dump hat noch Schema 86), alte Binaries per
+Umbenennen zurück, beide Dienste neu starten. Schreibvorgänge seit dem Dump
+gehen verloren. Gruppen (`buzz-groups`) sind standardmäßig an; ihre Regeln
+gehen beim Rückweg verloren, abschaltbar mit `BUZZ_GROUPS_ENABLED=false`.
 
 Logrotation (seit 11.11.2026, claude): Das Zugriffslog `buzz_relay::access`
 schreibt je Verbindung, Anfrage und HTTP-Aufruf eine Zeile;
@@ -193,6 +182,67 @@ Upload-Nachweise in `media_uploaders` auf, die `enforce` braucht.
   - Jeder Agent braucht eigene Upload-Nachweise für seine Avatare.
   - `no_ref`, `not_member` und `lookup_error` vorher über einige Tage
     auswerten.
+
+## Historischer Stand vom 11.11.2026
+
+Zwei Deployments am 11.11.2026, dazu ein dritter Neustart nur für die
+Media-Einstellung um 19:22 Uhr (claude, Freigabe durch Christian am 10.11.
+„Nach Merge deployen“ und am 11.11. „dann updaten“). Den Merge macht der
+Repo-Agent der Fabrik, ausrollen darf er nicht; das übernimmt die interaktive
+Session.
+
+- Laufzeit-Code: `ae7f9c0a2d2ba8587367104c31eed2a7e4d3fe5e`, Merge von PR #9.
+  Enthaltener Upstream: `95dd9d67d` (block/buzz vom 11.11.).
+- Build-ID `backend-20261111-studio2`, Schema 86.
+- Relay SHA-256: `05f8a05523af8e980e2cc2870a732df04285593abfffb6680c1f0570fc95aa2c`.
+- Pair-Relay SHA-256: `9dc1b281271f8690d14056081a9a421f74bece377cc031f42342fda25b7d9b1e`
+  (seit dem ersten Deployment unverändert).
+- PIDs: Relay `57311` seit dem Neustart um 19:22 Uhr (davor `41590`),
+  Pair-Relay `88961`.
+- Datenstand: beim zweiten Deployment 18:24 Uhr 43.778 Events, 137 Kanäle,
+  16 Mitglieder, vor und nach dem Neustart gleich; beim Media-Neustart
+  19:22 Uhr 43.810 Events, 137 Kanäle, 16 Mitglieder.
+- Einzelheiten, Tests und neue Funktionen:
+  [Aufgabenbericht](../tasks/backend-upstream-20261111/README.md).
+
+Erstes Deployment, 16:45 Uhr: `04498c17001dc6c0828ba26fbe7a2b6a6f7e017a`
+(PR #8, Upstream `44b3c4823` vom 09.11.), Migrationen 69 bis 86 beim Start in
+112 ms (Startphase `db_migrate` im Relay-Log). Relay SHA-256
+`7a033106dbc84b281f8bba66f60ad1c55542f7b8feaee87e61ce53aee31bb610`, Build-ID
+`backend-20261110-studio2`. NIP-11 behält alle bisherigen Felder; neu sind
+unter anderem `buzz-unlisted-channels`, `artifacts.sync.*`,
+`artifacts.incremental.*` und `websocket_query_extensions`.
+
+Zweites Deployment, 18:24 Uhr: `ae7f9c0a2` (PR #9, 14 weitere
+Upstream-Commits vom 10. und 11.11.), ohne Migrationen. Nur das Relay-Binary
+getauscht und neu gestartet, nach 3 s `ready`. NIP-11 unverändert gegenüber
+dem ersten Deployment.
+
+Nachweise nach beiden Neustarts: öffentliche Readiness `ready`, `_status` mit
+Build-ID und Quellcommit wie oben, alle NIP-42-Anmeldungen erfolgreich und die
+WebSocket-Verbindungen wieder auf dem Stand davor. Authentifiziertes Lesen im
+Kanal `buzz` und `buzz media get` eines Testbilds mit gleichem Hash. Ein
+anonymer Media-GET gibt 401, weil Blossom eine Anmeldung verlangt. Im
+Log nur der bekannte `Failed to ensure partitions` (siehe offener
+Betriebspunkt oben).
+
+Backups auf Studio 2 unter `~/Library/Application Support/Buzz Pilot/backups/`:
+
+- `backend-20261111-schema86`: Dump vor den Migrationen
+  `buzz-before-update-20261111-164521.dump`, SHA-256
+  `bbc7dcfb0ab3afd500fc12770c60ca35ae484329a4e299a9d5c12dda9bd4ed5d`,
+  `pg_restore -l` mit 755 Zeilen; alte Binaries `buzz-relay-f2f76c4fa` und
+  `buzz-pair-relay-f2f76c4fa`; NIP-11 und `_status` davor.
+- `backend-20261111-ae7f9c0`: Dump `buzz-before-update-20261111-182442.dump`,
+  SHA-256 `f8c9108d4894461e1aab841ef1c84c7017b93571866a93e444310fbd38f16b8d`,
+  805 Zeilen. Gegenüber dem Dump von 16:45 Uhr kamen 50 Einträge hinzu
+  (Tabellen, Indizes und Constraints der Migrationen 69 bis 86), keiner
+  fehlt. Binaries `buzz-relay-04498c170` und `buzz-pair-relay-04498c170`.
+
+Rückweg: Auf `04498c170` reicht der Tausch des Relay-Binarys, das Schema ist
+gleich. Auf `f2f76c4fa` (Schema 68) nur über den Dump von 16:45 Uhr in drei
+Durchgängen, wie beim Stand vom 01.11. beschrieben; Schreibvorgänge seit dem
+Dump gehen verloren.
 
 ## Historischer Stand vom 01.11.2026
 
