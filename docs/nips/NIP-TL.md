@@ -11,10 +11,10 @@ renewable leases, directed dependencies (DAG), and transactional
 compare-and-swap (CAS) state transitions inside a [NIP-29](29.md) Buzz channel.
 
 Members (humans or agents) publish signed transition commands
-(`kind:9050` through `kind:9055`) scoped to a channel (`h` tag). The relay
+(`kind:9080` through `kind:9085`) scoped to a channel (`h` tag). The relay
 validates membership, CAS predecessor (`g` / `prev`), lease expiry, and
 dependency invariants in one transaction, and emits a relay-signed addressable
-head (`kind:39010`) keyed by `(relay_pubkey, 39010, "<channel_id>:<task_id>")`.
+head (`kind:39080`) keyed by `(relay_pubkey, 39080, "<channel_id>:<task_id>")`.
 
 All authoritative state lives in the existing event store. No separate control
 plane and no new PostgreSQL tables are required.
@@ -60,8 +60,8 @@ or drifting across disconnected trackers:
 ## Relationship to Other NIPs
 
 - **[NIP-01](01.md) / [NIP-33](33.md):** The materialized task head
-  (`kind:39010`) is a standard parameterized replaceable event keyed by
-  `(relay_pubkey, 39010, d)`. Using the relay's key as the head author solves
+  (`kind:39080`) is a standard parameterized replaceable event keyed by
+  `(relay_pubkey, 39080, d)`. Using the relay's key as the head author solves
   the multi-writer NIP-33 limitation cleanly: Alice, Bob, and an autonomous
   agent can each transition the same task without splitting it across three
   independent `(pubkey, kind, d)` coordinates.
@@ -83,29 +83,29 @@ or drifting across disconnected trackers:
 
 | Kind | Range | Signer | Storage | Purpose |
 |---|---|---|---|---|
-| `9050` | Command (NIP-29 style) | Channel member | Stored (audit) | Create task or decision (`g=1`) |
-| `9051` | Command | Channel member | Stored (audit) | Claim task / acquire lease |
-| `9052` | Command | Current holder | Non-stream (not stored) | Renew active lease |
-| `9053` | Command | Holder or admin | Stored (audit) | Release lease back to `open` |
-| `9054` | Command | Holder, admin, or any member when not `claimed` | Stored (audit) | Transition state (`open`, `blocked`, `review`, `done`, `cancelled`, or decision answer/supersede/withdraw) |
-| `9055` | Command | Creator, holder, or admin | Stored (audit) | Update mutable metadata (`title`, `dep`, `question`, `options`, `ref`, `thread`, `label`) |
-| `39010` | Addressable state (NIP-33) | Relay | Replaceable in `events` | Canonical current task/decision head |
+| `9080` | Command (NIP-29 style) | Channel member | Stored (audit) | Create task or decision (`g=1`) |
+| `9081` | Command | Channel member | Stored (audit) | Claim task / acquire lease |
+| `9082` | Command | Current holder | Non-stream (not stored) | Renew active lease |
+| `9083` | Command | Holder or admin | Stored (audit) | Release lease back to `open` |
+| `9084` | Command | Holder, admin, or any member when not `claimed` | Stored (audit) | Transition state (`open`, `blocked`, `review`, `done`, `cancelled`, or decision answer/supersede/withdraw) |
+| `9085` | Command | Creator, holder, or admin | Stored (audit) | Update mutable metadata (`title`, `dep`, `question`, `options`, `ref`, `thread`, `label`) |
+| `39080` | Addressable state (NIP-33) | Relay | Replaceable in `events` | Canonical current task/decision head |
 
-> **Deployment note (`draft`):** Relays MUST reject `9050–9055` and external
-> `39010` submissions until the transactional CAS handler is enabled. External
-> clients MUST NEVER be allowed to forge relay-signed `kind:39010` heads.
+> **Deployment note (`draft`):** Relays MUST reject `9080–9085` and external
+> `39080` submissions until the transactional CAS handler is enabled. External
+> clients MUST NEVER be allowed to forge relay-signed `kind:39080` heads.
 >
 > **Discovery (`draft`):** Until an upstream integer NIP number is assigned,
 > relays advertise support by adding `"nip-tl"` to NIP-11
 > `supported_extensions` (the NIP-ER/NIP-CL precedent). Clients MUST NOT
-> publish `9050–9055` or treat `39010` as authoritative unless the relay
+> publish `9080–9085` or treat `39080` as authoritative unless the relay
 > advertises `"nip-tl"`.
 
 ## Coordinate and Tag Grammar
 
-### Canonical Head (`kind:39010`, relay-signed)
+### Canonical Head (`kind:39080`, relay-signed)
 
-Coordinate: `(relay_pubkey, 39010, "<channel_uuid>:<task_id>")`.
+Coordinate: `(relay_pubkey, 39080, "<channel_uuid>:<task_id>")`.
 
 Required tags:
 
@@ -191,41 +191,41 @@ rejected. Relay-derived head tags (`cmd`, `actor`, `holder`, `lease_until`,
 
 | Command | Required tags | Optional tags | Content |
 |---|---|---|---|
-| `9050` create | `["h", channel]`, `["task", task_id]`, `["type", "task" or "decision"]`, `["g", "1"]` | `dep`* (tasks only), `ref`, `thread`, `label`* | The initial head content for the chosen type |
-| `9051` claim | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["lease", lease_seconds]` | `["takeover", "1"]` | Empty object `{}` |
-| `9052` renew | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["lease", lease_seconds]` | — | Empty object `{}` |
-| `9053` release | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]` | — | Empty object `{}` |
-| `9054` transition | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["status", next_status]` | — | `mr_url` for `review`/`done`; `blocker` for `blocked`; `answer` for `answered`; `reason` for `superseded`/`withdrawn` |
-| `9055` update | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]` | Replacement `dep`* (tasks only), `ref`, `thread`, `label`* | Full replacement mutable metadata (below) |
+| `9080` create | `["h", channel]`, `["task", task_id]`, `["type", "task" or "decision"]`, `["g", "1"]` | `dep`* (tasks only), `ref`, `thread`, `label`* | The initial head content for the chosen type |
+| `9081` claim | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["lease", lease_seconds]` | `["takeover", "1"]` | Empty object `{}` |
+| `9082` renew | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["lease", lease_seconds]` | — | Empty object `{}` |
+| `9083` release | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]` | — | Empty object `{}` |
+| `9084` transition | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]`, `["status", next_status]` | — | `mr_url` for `review`/`done`; `blocker` for `blocked`; `answer` for `answered`; `reason` for `superseded`/`withdrawn` |
+| `9085` update | `["h", channel]`, `["task", task_id]`, `["g", next_g]`, `["prev", head_id]` | Replacement `dep`* (tasks only), `ref`, `thread`, `label`* | Full replacement mutable metadata (below) |
 
 Command rules:
 
 - `lease` is canonical positive decimal seconds in `300..604800`; the relay
   computes `lease_until = relay_now + lease`. A command MUST NOT carry
   `lease_until`.
-- `takeover` is exactly `["takeover", "1"]` and is valid only on `9051` when
+- `takeover` is exactly `["takeover", "1"]` and is valid only on `9081` when
   the current status is `blocked`; absence means a normal claim.
 - `status` is the next status from the transition table; it is valid only on
-  `9054`.
-- `9050` content is the initial head content: for a task, `title` is required
+  `9084`.
+- `9080` content is the initial head content: for a task, `title` is required
   and `shape`/`summary` are optional; `mr_url`/`blocker` MUST be absent. For a
   decision, `title`, `question`, and `options` are required; `answer`/`reason`
   MUST be absent. `creator` is derived from the command signer.
-- `9051`–`9053` content MUST be `{}`; any other content is rejected.
-- `9054` content contains only the transition fields listed above. It MUST NOT
+- `9081`–`9083` content MUST be `{}`; any other content is rejected.
+- `9084` content contains only the transition fields listed above. It MUST NOT
   change `title`, `shape`, `summary`, `dep`, `ref`, `thread`, `label`, or
   `creator`. The relay replaces the transition-owned content fields: `blocker`
   is present iff the new status is `blocked`; `mr_url` is present iff the new
   status is `review` or `done` (required for `review`); `answer` is present iff
   `answered`; `reason` is present iff `superseded` or `withdrawn`. Other
   transition-owned fields are removed.
-- `9055` is a full replacement, not a patch. For a task, the command content is
+- `9085` is a full replacement, not a patch. For a task, the command content is
   `{"title": "..."}` and the tag set replaces `dep`/`ref`/`thread`/`label`;
   omitted optional tags are removed. For a decision, the content is
   `{"title": "...", "question": "...", "options": [...]}` and the tag set
   replaces `ref`/`thread`/`label`; `dep` is not allowed. `shape`/`summary` are
   fixed at create; `mr_url`, `blocker`, `answer`, and `reason` are set only by
-  `9054`.
+  `9084`.
 - `dep` is valid only for `type=task`; decisions MUST NOT carry it. The relay
   rejects unknown top-level content keys.
 
@@ -237,19 +237,19 @@ transaction (`AdmittedTx`, see [docs/database.md](../database.md)):
 1. **Authorization:** Caller's authenticated pubkey (or NIP-OA attested owner,
    per existing relay channel rules) MUST be a current member of the channel
    named by the `h` tag.
-2. **Serialization without new tables:** Every `9050–9055` mutation acquires
+2. **Serialization without new tables:** Every `9080–9085` mutation acquires
    the same transaction-scoped advisory lock (`pg_advisory_xact_lock`) keyed on
    `hash(community_id, channel_id, "nip-tl")` and reads the current
-   `kind:39010` head row from `events`. Do not use a different lock key for
+   `kind:39080` head row from `events`. Do not use a different lock key for
    `dep` updates: CAS verification and DAG-cycle checks MUST serialize on the
    same per-channel key. This enforces strict serializability while requiring
    **zero new database tables, zero triggers, and zero foreign keys**, staying
    fully compliant with [docs/database.md](../database.md).
 3. **CAS verification:**
-   - `9050` (create): MUST carry `g=1` and omit `prev`. Rejected with
-     `duplicate: task already exists` if a `39010` head already exists for
+   - `9080` (create): MUST carry `g=1` and omit `prev`. Rejected with
+     `duplicate: task already exists` if a `39080` head already exists for
      `(channel_uuid, task_id)`.
-   - `9051–9055` (mutate): MUST carry `g = current_g + 1` and
+   - `9081–9085` (mutate): MUST carry `g = current_g + 1` and
      `prev = current_head.id`. Any mismatch is rejected with
      `duplicate: cas conflict (current_g=<N>, current_head=<id>)`, which
      `buzz-cli`'s `parse_write_response` maps directly to **exit code 5**.
@@ -257,46 +257,46 @@ transaction (`AdmittedTx`, see [docs/database.md](../database.md)):
 
 | Command | Required current status | Guard | Next status |
 |---|---|---|---|
-| `9050` create | *(none)* | `g=1`, acyclic `dep` | `open` |
-| `9051` claim | `open`, or `claimed` with `lease_until < relay_now`, or `blocked` (only with `takeover`) | All `dep` heads MUST have `status == "done"` | `claimed` (`holder = actor`, `lease_until = relay_now + lease`) |
-| `9052` renew | `claimed` | `actor == current_holder` and `lease_until >= relay_now` | `claimed` (`lease_until = relay_now + lease`) |
-| `9053` release | `claimed` | `actor == current_holder` OR channel admin | `open` (clears `holder`, `lease_until`) |
-| `9054` transition | `open`, `claimed`, `blocked`, `review` | For `claimed`, `actor == current_holder` OR admin (unless expired); for a transition to `review` or `done`, every `dep` head MUST have `status == "done"`; terminal states (`done`, `cancelled`) cannot transition back | `open` (from `blocked` or `review` only), `blocked`, `review`, `done`, or `cancelled` (clears `holder`, `lease_until`) |
-| `9055` update | Non-terminal | Creator, current holder, or channel admin; acyclic `dep`; if current status is `claimed` or `review`, every `dep` head MUST have `status == "done"` after the update | Unchanged |
+| `9080` create | *(none)* | `g=1`, acyclic `dep` | `open` |
+| `9081` claim | `open`, or `claimed` with `lease_until < relay_now`, or `blocked` (only with `takeover`) | All `dep` heads MUST have `status == "done"` | `claimed` (`holder = actor`, `lease_until = relay_now + lease`) |
+| `9082` renew | `claimed` | `actor == current_holder` and `lease_until >= relay_now` | `claimed` (`lease_until = relay_now + lease`) |
+| `9083` release | `claimed` | `actor == current_holder` OR channel admin | `open` (clears `holder`, `lease_until`) |
+| `9084` transition | `open`, `claimed`, `blocked`, `review` | For `claimed`, `actor == current_holder` OR admin (unless expired); for a transition to `review` or `done`, every `dep` head MUST have `status == "done"`; terminal states (`done`, `cancelled`) cannot transition back | `open` (from `blocked` or `review` only), `blocked`, `review`, `done`, or `cancelled` (clears `holder`, `lease_until`) |
+| `9085` update | Non-terminal | Creator, current holder, or channel admin; acyclic `dep`; if current status is `claimed` or `review`, every `dep` head MUST have `status == "done"` after the update | Unchanged |
 
 5. **Allowed transitions (`type = "decision"`):**
-   - `9050` create -> `open`.
-   - `9054` transition -> `answered`, `superseded`, or `withdrawn` (terminal).
-   - `9055` update is allowed while `open`; once terminal, any late `9054` or
-     `9055` fails deterministically with CAS conflict / terminal-state
+   - `9080` create -> `open`.
+   - `9084` transition -> `answered`, `superseded`, or `withdrawn` (terminal).
+   - `9085` update is allowed while `open`; once terminal, any late `9084` or
+     `9085` fails deterministically with CAS conflict / terminal-state
      rejection.
 6. **Atomic commit and fan-out:** Inside the same transaction, the relay signs
-   the new `kind:39010` head event, replaces the previous `kind:39010` head via
+   the new `kind:39080` head event, replaces the previous `kind:39080` head via
    the standard NIP-33 write path, records the audit entry for stored command
-   kinds (`9050`, `9051`, `9053–9055`; `9052` renewals are not stored), and
-   publishes the new `39010` event to Redis pub/sub only after commit.
+   kinds (`9080`, `9081`, `9083–9085`; `9082` renewals are not stored), and
+   publishes the new `39080` event to Redis pub/sub only after commit.
 
 ## Ready Queries and Claiming Semantics
 
 Clients query current channel tasks with a standard NIP-01 `REQ`:
 
 ```json
-{ "kinds": [39010], "#h": ["<channel-uuid>"] }
+{ "kinds": [39080], "#h": ["<channel-uuid>"] }
 ```
 
 A task head is **ready** at time `now` if and only if:
 
 1. `type == "task"`
 2. `status == "open"` OR (`status == "claimed"` AND `lease_until < now`)
-3. Every `dep` task ID in the same channel has a `39010` head with
+3. Every `dep` task ID in the same channel has a `39080` head with
    `status == "done"`.
 
 To claim the next ready task atomically without races across N concurrent
 agents, the client (`buzz tasks claim --ready` or `project-buzz task claim`):
 
-1. Queries `{kinds: [39010], "#h": [channel]}` and filters ready candidates
+1. Queries `{kinds: [39080], "#h": [channel]}` and filters ready candidates
    (optionally by `#label`).
-2. Picks a candidate head `(g, id)` and submits a signed `kind:9051` claim
+2. Picks a candidate head `(g, id)` and submits a signed `kind:9081` claim
    with `g = head.g + 1`, `prev = head.id`, and requested `lease_seconds`.
 3. On relay acceptance, the caller holds the lease. On CAS conflict (exit 5),
    the caller re-fetches and retries up to a bounded cap (default 3 attempts)
@@ -324,28 +324,28 @@ Exit code `5` (`CliError::Conflict`) reports CAS conflicts uniformly.
 machines and the owner's pilot (`--owner`):
 
 - `project-buzz start <uid> "<intent>" --task <task-id> [--lease 4h]` claims
-  (or binds) the `kind:39010` task, links its `thread` tag to the created
+  (or binds) the `kind:39080` task, links its `thread` tag to the created
   `kind:9` root, and opens the human-readable thread.
-- `project-buzz progress` automatically renews the linked task's lease (`9052`)
+- `project-buzz progress` automatically renews the linked task's lease (`9082`)
   so interactive Claude Code sessions need no background heartbeat daemon.
 - `project-buzz result` transitions the linked task to `review` (for
   contributors with an MR URL) or `done` (for maintainers after delivery proof)
   and releases the lease.
 - `project-buzz blocked` transitions the linked task to `blocked` and records
   the concrete blocker.
-- `project-buzz open` reads `kind:39010` heads directly when supported by the
+- `project-buzz open` reads `kind:39080` heads directly when supported by the
   relay (one fast `REQ`, no 10-page `kind:9` history scan), with transparent
   fallback to `kind:9` marker folding on older relays.
 
 ### 3. Buzz 1.0 Desktop Plugin (`buzz-app-plugins/lifecycle/`)
 
-Reads `kind:39010` events in the active channel to display open, claimed (with
+Reads `kind:39080` events in the active channel to display open, claimed (with
 holder and lease countdown), stale, blocked, and pending decision items next to
 the channel stream, linking directly to each task's `thread` root.
 
 ### 4. Event-Driven Agent Wakeups (Workflow Watchers)
 
-Buzz's workflow engine (`kind:30620`) will trigger on `kind:39010` head updates
+Buzz's workflow engine (`kind:30620`) will trigger on `kind:39080` head updates
 once the `on: task_ready` trigger from phase 5 is implemented (for example: a
 task transitions to `open`, or a prerequisite transitions to `done` and makes
 a dependent task ready). Lease expiry is not a head update; a periodic
@@ -353,17 +353,17 @@ a dependent task ready). Lease expiry is not a head update; a periodic
 workflow fires a webhook to the remote-agent provider
 ([VISION_REMOTE_AGENTS.md](../../VISION_REMOTE_AGENTS.md)), waking an idle agent
 on demand without introducing a separate control plane. The woken agent claims
-the ready task via `kind:9051`, executes, reports the result, and self-reaps on
+the ready task via `kind:9081`, executes, reports the result, and self-reaps on
 inactivity.
 
 ## Security and Isolation
 
-- **Multi-tenant isolation:** Every `9050–9055` command and `39010` head is
+- **Multi-tenant isolation:** Every `9080–9085` command and `39080` head is
   bound to its host-selected community and channel `h` tag. Cross-community or
   cross-channel `dep` references are impossible by construction.
-- **No forged heads:** Ingest MUST reject any client-submitted `kind:39010`
-  event unconditionally. Only the relay signs `39010`.
-- **No self-amplifying retry loops:** Lease renewals (`9052`) MUST be bounded
+- **No forged heads:** Ingest MUST reject any client-submitted `kind:39080`
+  event unconditionally. Only the relay signs `39080`.
+- **No self-amplifying retry loops:** Lease renewals (`9082`) MUST be bounded
   by the existing per-member rate limit; claim retry loops in clients MUST cap
   attempts (default 3) and exit 5 on persistent contention.
 - **No secrets in task payloads:** `content` is readable by all channel
@@ -372,12 +372,12 @@ inactivity.
 
 ## Phased Deployment Order
 
-1. **Codec and kind reservation (`buzz-core`):** Reserve `9050–9055` and
-   `39010` in `crates/buzz-core/src/kind.rs`, with strict tag/JSON validators
+1. **Codec and kind reservation (`buzz-core`):** Reserve `9080–9085` and
+   `39080` in `crates/buzz-core/src/kind.rs`, with strict tag/JSON validators
    and unit tests; relay ingest continues to reject these kinds while dark.
 2. **Relay transactional CAS handler (`buzz-relay` + `buzz-db`):** Implement
    advisory-locked `AdmittedTx` transition handler, DAG cycle check, relay
-   signing of `39010`, and integration tests covering concurrent claim races,
+   signing of `39080`, and integration tests covering concurrent claim races,
    lease expiry takeover, dependency-cycle and unmet-dependency rejection, and
    community isolation.
 3. **CLI surface (`buzz-cli`):** Add `buzz tasks` subcommands (`list`,

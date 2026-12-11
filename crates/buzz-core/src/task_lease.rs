@@ -302,7 +302,7 @@ pub enum ItemPayload {
     Decision(DecisionPayload),
 }
 
-/// Validated parsed view of a relay-signed `kind:39010` canonical head.
+/// Validated parsed view of a relay-signed `kind:39080` canonical head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskHead {
     /// Event ID of this canonical head event.
@@ -315,7 +315,7 @@ pub struct TaskHead {
     pub item_type: ItemType,
     /// Monotonic CAS generation (`>= 1`).
     pub generation: u64,
-    /// Previous `kind:39010` head event ID (`None` iff `generation == 1`).
+    /// Previous `kind:39080` head event ID (`None` iff `generation == 1`).
     pub prev: Option<EventId>,
     /// Current lifecycle status.
     pub status: ItemStatus,
@@ -343,10 +343,10 @@ pub struct TaskHead {
     pub payload: ItemPayload,
 }
 
-/// Action encoded by a member-signed NIP-TL command (`9050–9055`).
+/// Action encoded by a member-signed NIP-TL command (`9080–9085`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandAction {
-    /// `kind:9050` create (`g == 1`).
+    /// `kind:9080` create (`g == 1`).
     Create {
         /// Task or decision discriminator.
         item_type: ItemType,
@@ -361,28 +361,28 @@ pub enum CommandAction {
         /// Initial structured payload.
         payload: ItemPayload,
     },
-    /// `kind:9051` claim task and acquire lease.
+    /// `kind:9081` claim task and acquire lease.
     Claim {
         /// Requested lease duration in seconds (`300..=604800`).
         lease_seconds: u64,
         /// Optional takeover flag allowing claim from `blocked`.
         takeover: bool,
     },
-    /// `kind:9052` renew active lease held by actor.
+    /// `kind:9082` renew active lease held by actor.
     Renew {
         /// Requested new lease duration in seconds (`300..=604800`).
         lease_seconds: u64,
     },
-    /// `kind:9053` release active lease back to `open`.
+    /// `kind:9083` release active lease back to `open`.
     Release,
-    /// `kind:9054` transition lifecycle state.
+    /// `kind:9084` transition lifecycle state.
     Transition {
         /// Target status string (validated against the current head's `ItemType`).
         target_status: String,
         /// Optional updated content JSON (e.g. `mr_url`, `blocker`, `answer`, `reason`).
         raw_content: String,
     },
-    /// `kind:9055` update mutable metadata on a non-terminal item.
+    /// `kind:9085` update mutable metadata on a non-terminal item.
     Update {
         /// Replacement dependency list (empty when the command omits `dep`).
         deps: Vec<String>,
@@ -397,12 +397,12 @@ pub enum CommandAction {
     },
 }
 
-/// Validated parsed view of a member-signed `9050–9055` command event.
+/// Validated parsed view of a member-signed `9080–9085` command event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCommand {
     /// Command event ID.
     pub event_id: EventId,
-    /// Command kind (`9050–9055`).
+    /// Command kind (`9080–9085`).
     pub kind: u32,
     /// Acting member pubkey (`event.pubkey`).
     pub actor: PublicKey,
@@ -412,13 +412,13 @@ pub struct TaskCommand {
     pub task_id: String,
     /// Expected next generation (`1` for create, `>= 2` for mutations).
     pub generation: u64,
-    /// Expected current `kind:39010` head event ID (`None` for create, `Some` for mutations).
+    /// Expected current `kind:39080` head event ID (`None` for create, `Some` for mutations).
     pub prev: Option<EventId>,
     /// Parsed command-specific payload.
     pub action: CommandAction,
 }
 
-/// Construct the canonical `d` tag for a `kind:39010` head: `<channel_uuid>:<task_id>`.
+/// Construct the canonical `d` tag for a `kind:39080` head: `<channel_uuid>:<task_id>`.
 pub fn head_d_tag(channel_id: Uuid, task_id: &str) -> String {
     format!("{channel_id}:{task_id}")
 }
@@ -843,7 +843,7 @@ fn validate_transition_payload(
                 }
                 TaskStatus::Claimed => {
                     return Err(TaskLeaseError::InvalidTransition(
-                        "use claim (9051) or release (9053) for open/claimed".into(),
+                        "use claim (9081) or release (9083) for open/claimed".into(),
                     ));
                 }
             }
@@ -902,7 +902,7 @@ fn validate_transition_payload(
     }
 }
 
-/// Validate the full-replacement content for a `9055` task update.
+/// Validate the full-replacement content for a `9085` task update.
 pub fn validate_task_update_payload(raw: &str) -> Result<(), TaskLeaseError> {
     if raw.len() > MAX_CONTENT_BYTES {
         return Err(TaskLeaseError::InvalidPayload(format!(
@@ -919,7 +919,7 @@ pub fn validate_task_update_payload(raw: &str) -> Result<(), TaskLeaseError> {
     Ok(())
 }
 
-/// Validate the full-replacement content for a `9055` decision update.
+/// Validate the full-replacement content for a `9085` decision update.
 pub fn validate_decision_update_payload(raw: &str) -> Result<(), TaskLeaseError> {
     if raw.len() > MAX_CONTENT_BYTES {
         return Err(TaskLeaseError::InvalidPayload(format!(
@@ -1118,7 +1118,7 @@ fn parse_pubkey_tag(value: &str, name: &str) -> Result<PublicKey, TaskLeaseError
         .map_err(|_| TaskLeaseError::InvalidTag(format!("invalid pubkey in tag '{name}'")))
 }
 
-/// Validate and parse a relay-signed `kind:39010` canonical task/decision head.
+/// Validate and parse a relay-signed `kind:39080` canonical task/decision head.
 pub fn validate_head_event(event: &Event) -> Result<TaskHead, TaskLeaseError> {
     let kind = event_kind_u32(event);
     if kind != KIND_TASK_HEAD {
@@ -1251,7 +1251,7 @@ pub fn validate_head_event(event: &Event) -> Result<TaskHead, TaskLeaseError> {
     })
 }
 
-/// Validate and parse a member-signed NIP-TL command event (`9050–9055`).
+/// Validate and parse a member-signed NIP-TL command event (`9080–9085`).
 pub fn validate_command_event(event: &Event) -> Result<TaskCommand, TaskLeaseError> {
     let kind = event_kind_u32(event);
     if !is_task_command_kind(kind) {
@@ -1484,7 +1484,7 @@ fn require_task_dep(
 /// Pure CAS and state-machine verifier for applying `cmd` onto `current`.
 ///
 /// The Phase 2 relay handler calls this inside an advisory-locked `AdmittedTx`
-/// before signing and storing the next `kind:39010` head. `deps_of` supplies
+/// before signing and storing the next `kind:39080` head. `deps_of` supplies
 /// the current dependency list for an existing task and is used for bounded
 /// cycle checks on create and update.
 pub fn validate_cas_next(
@@ -1623,7 +1623,7 @@ pub fn validate_cas_next(
                             match ts {
                                 TaskStatus::Claimed => {
                                     return Err(TaskLeaseError::InvalidTransition(
-                                        "use claim (9051) for claimed".into(),
+                                        "use claim (9081) for claimed".into(),
                                     ));
                                 }
                                 TaskStatus::Open => {
