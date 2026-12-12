@@ -800,9 +800,44 @@ impl BuzzClient {
     ///   or proxy errors. For 429 the `retry in Ns` hint from the body is used as the
     ///   delay (capped at `RETRY_IN_MAX_SECS`); all others use exponential jitter.
     ///
-    /// Use this variant for all operations (reads, writes, uploads); the retry boundary
-    /// covers the entire operation including response body transfer.
+    /// Use this variant for operations whose repetition could duplicate state
+    /// (event writes, uploads); it does not retry HTTP 499. Reads that are safe
+    /// to repeat use `with_retry_body_read`.
+    ///
+    /// The retry boundary covers the entire operation including response body
+    /// transfer.
     async fn with_retry_body<'a, T, F, Fut>(&'a self, op: F) -> Result<T, CliError>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<T, CliError>> + 'a,
+        T: 'a,
+    {
+        self.with_retry_body_impl(op, false).await
+    }
+
+    /// Retry an idempotent read under the same bound as `with_retry_body`, plus
+    /// HTTP 499.
+    ///
+    /// The relay never answers 499; the edge in front of it writes that status
+    /// when it aborted the proxied request before an answer arrived. Repeating a
+    /// read cannot duplicate state, so the abort is retried instead of surfacing
+    /// as a hard failure to the caller.
+    async fn with_retry_body_read<'a, T, F, Fut>(&'a self, op: F) -> Result<T, CliError>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<T, CliError>> + 'a,
+        T: 'a,
+    {
+        self.with_retry_body_impl(op, true).await
+    }
+
+    /// Shared retry loop. `retry_client_closed` adds HTTP 499 to the retried
+    /// statuses and must only be set for operations that are safe to repeat.
+    async fn with_retry_body_impl<'a, T, F, Fut>(
+        &'a self,
+        op: F,
+        retry_client_closed: bool,
+    ) -> Result<T, CliError>
     where
         F: Fn() -> Fut,
         Fut: Future<Output = Result<T, CliError>> + 'a,
@@ -833,6 +868,10 @@ impl BuzzClient {
                             CliError::Relay {
                                 status: 502..=504, ..
                             } => Some(jitter_delay(attempt)),
+                            // Edge-aborted request; only reads pass the flag.
+                            CliError::Relay { status: 499, .. } if retry_client_closed => {
+                                Some(jitter_delay(attempt))
+                            }
                             _ => None,
                         };
                         if let Some(d) = delay {
@@ -1002,7 +1041,7 @@ impl BuzzClient {
             serde_json::to_vec(filters)
                 .map_err(|e| CliError::Other(format!("filter serialization failed: {e}")))?,
         );
-        self.with_retry_body(|| {
+        self.with_retry_body_read(|| {
             let body = body.clone();
             let url = url.clone();
             async move {
@@ -1945,7 +1984,7 @@ mod retry_policy_tests {
     use tokio::net::TcpListener;
 
     use super::super::error::CliError;
-    use super::BuzzClient;
+    use super::{BuzzClient, RETRY_MAX_ATTEMPTS};
 
     /// Spawn a one-shot axum server on a random port.  The handler `f` receives the
     /// attempt counter (incremented before every call) and returns a `(StatusCode,
@@ -2305,6 +2344,114 @@ mod retry_policy_tests {
         assert!(
             attempts.load(Ordering::SeqCst) >= 2,
             "must have retried at least once"
+        );
+    }
+
+    /// Spawn a one-shot axum server that answers `POST /query`, counting attempts.
+    /// Mirrors `test_server` (which only serves `/events`) for the read path.
+    async fn query_server<F>(f: F) -> (String, Arc<AtomicU32>)
+    where
+        F: Fn(u32) -> (StatusCode, String) + Send + Sync + 'static,
+    {
+        let counter = Arc::new(AtomicU32::new(0));
+        let handler: Arc<dyn Fn(u32) -> (StatusCode, String) + Send + Sync> = Arc::new(f);
+        let state = (handler, counter.clone());
+
+        type S = (
+            Arc<dyn Fn(u32) -> (StatusCode, String) + Send + Sync>,
+            Arc<AtomicU32>,
+        );
+        let app = Router::new()
+            .route(
+                "/query",
+                post(
+                    |State((handler, ctr)): State<S>, _headers: HeaderMap, _body: Body| async move {
+                        let n = ctr.fetch_add(1, Ordering::SeqCst) + 1;
+                        let (status, body) = handler(n);
+                        Response::builder()
+                            .status(status)
+                            .header("content-type", "application/json")
+                            .body(Body::from(body))
+                            .unwrap()
+                    },
+                ),
+            )
+            .with_state(state);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr: SocketAddr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), counter)
+    }
+
+    fn test_filter() -> serde_json::Value {
+        serde_json::json!({"kinds": [40002], "limit": 1})
+    }
+
+    /// An edge-aborted read (HTTP 499, empty body — what Caddy writes when it
+    /// cancels the proxied request) is retried by `query_multi` and succeeds on
+    /// the next attempt. Without the 499 retry the first response surfaces as
+    /// `Relay { status: 499 }` and the caller sees a hard failure.
+    #[tokio::test]
+    async fn query_multi_499_is_retried_then_succeeds() {
+        let (url, attempts) = query_server(|n| {
+            if n == 1 {
+                (StatusCode::from_u16(499).unwrap(), String::new())
+            } else {
+                (StatusCode::OK, "[]".to_string())
+            }
+        })
+        .await;
+        let client = test_client(&url);
+        let result = client.query_multi(&[test_filter()]).await;
+        assert!(
+            result.is_ok(),
+            "expected Ok after 499 retry on a read, got {result:?}"
+        );
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            2,
+            "a single 499 must be retried exactly once"
+        );
+    }
+
+    /// The 499 retry stays bounded: a read that keeps getting 499 stops after
+    /// `RETRY_MAX_ATTEMPTS` attempts and reports the 499 instead of looping.
+    #[tokio::test]
+    async fn query_multi_499_exhausts_after_max_attempts() {
+        let (url, attempts) =
+            query_server(|_n| (StatusCode::from_u16(499).unwrap(), String::new())).await;
+        let client = test_client(&url);
+        let result = client.query_multi(&[test_filter()]).await;
+        assert!(
+            matches!(result, Err(CliError::Relay { status: 499, .. })),
+            "expected Relay 499 after exhausting the retry budget, got {result:?}"
+        );
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            RETRY_MAX_ATTEMPTS,
+            "499 must be retried up to the shared attempt cap"
+        );
+    }
+
+    /// The 499 retry is scoped to reads: a stored event write (which may have
+    /// been stored before the edge aborted) is still sent exactly once, so a
+    /// retry cannot duplicate it.
+    #[tokio::test]
+    async fn stored_event_499_is_not_retried() {
+        let (url, attempts) =
+            test_server(|_n| (StatusCode::from_u16(499).unwrap(), String::new())).await;
+        let client = test_client(&url);
+        let event = make_stored_event(&client_keys(&client));
+        let result = client.submit_event(event).await;
+        assert!(
+            matches!(result, Err(CliError::Relay { status: 499, .. })),
+            "expected Relay 499 for the write, got {result:?}"
+        );
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "499 on a write must not be retried"
         );
     }
 
