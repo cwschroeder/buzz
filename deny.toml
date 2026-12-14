@@ -3,8 +3,9 @@ ignore = [
     # SQLite's crafted database/WAL disclosure requires opening files supplied
     # by an attacker. In this workspace SQLite is only mesh-llm-log-store's
     # private local log database, through the examples-only buzz-mesh-smoke
-    # dev-dependencies; it is not linked into the relay. mesh-llm v0.76.2
-    # requires rusqlite ^0.40, so libsqlite3-sys 0.39 is not yet selectable.
+    # dev-dependencies; it is not linked into the relay. mesh-llm v0.80.0
+    # still requires rusqlite ^0.40, so libsqlite3-sys 0.39 is not yet
+    # selectable.
     # Remove when mesh-llm moves to rusqlite 0.41; bans below fence this path.
     { id = "RUSTSEC-2026-0459", reason = "mesh smoke harness private local log database only; no untrusted database/WAL import; upstream rusqlite ^0.40 prevents patched SQLite" },
     # rmcp 1.8 is used only by buzz-agent, with default-features=false and
@@ -30,28 +31,6 @@ ignore = [
     # fork uses the same crate, so removing it means migrating YAML parsing in
     # buzz-agent, buzz-persona, buzz-relay and buzz-workflow.
     { id = "RUSTSEC-2024-0449", reason = "transitive via serde_yaml; unmaintained, not vulnerable; removal needs a YAML parser migration" },
-    # zip 8.6.0 < 9 advisories. Only path: buzz-mesh-smoke → mesh-llm v0.76.2 →
-    # mesh-llm-host-runtime / mesh-llm-plugin-manager / mesh-llm-system → zip 8,
-    # built with only the `deflate` feature. mesh-llm reads archives only through
-    # ZipArchive and copies entries by hand, so none of the affected paths run:
-    # - extract() keeps setuid/setgid bits (0367), creates escaping symlinks
-    #   (0368, 0546), and applies permissions through symlinks (0369);
-    # - symlink target sizing aborts on a crafted length (0429);
-    # - AES entries can be altered without error (0545; `aes-crypto` is off);
-    # - `legacy-zip` preallocation aborts (0547; feature is off);
-    # - ZipStreamReader and ZipArchive can disagree on names (0548; no
-    #   ZipStreamReader use).
-    # mesh-llm v0.79.0 ships zip 9.0.5, but that release drops mesh-llm-sdk's
-    # `client` feature, so the bump needs an SDK migration in buzz-mesh-smoke and
-    # desktop. Remove these on that bump; recheck if mesh-llm starts extracting.
-    { id = "RUSTSEC-2026-0367", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0368", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0369", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0429", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0545", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0546", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0547", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
-    { id = "RUSTSEC-2026-0548", reason = "zip 8.6.0 via buzz-mesh-smoke → mesh-llm v0.76.2; deflate only, ZipArchive manual entry copy, never extracts; fixed in mesh-llm v0.79.0 (needs SDK migration)" },
     # zbus 5 D-Bus crates (zvariant, zbus_names, zvariant_derive) — unmaintained,
     # not vulnerable. Only path: buzz-mesh-smoke → mesh-llm → keyring 4 →
     # zbus-secret-service-keyring-store / secret-service 5 → zbus 5.
