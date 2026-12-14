@@ -2,8 +2,9 @@
 //!
 //! Wraps the [`neteq`] crate's `NetEq` state machine (1.x WebRTC-parity core)
 //! and registers the builtin Opus decoder for our payload type. The crate is
-//! pulled with `default-features = false` so we don't pull in axum/cpal/clap;
-//! the `ropus` feature supplies the Opus decoder.
+//! pulled with `default-features = false` so its dependency subtree stays at
+//! log/ropus/serde/thiserror/web-time; the `ropus` feature supplies the Opus
+//! decoder.
 //!
 //! ## Lifecycle
 //!
@@ -70,6 +71,12 @@ const MAX_PACKETS_IN_BUFFER: usize = 50;
 pub struct PeerJitterBuffer {
     neteq: NetEq,
     ssrc: u32,
+    /// Reused frame for the playout path. NetEq resets it on every
+    /// `get_audio` call, so keeping one allocation avoids a ~15 KB buffer
+    /// churn per 10 ms tick and per peer. Its `speech_type` is also the
+    /// signal [`PeerJitterBuffer::is_empty`] uses to decide whether the
+    /// remaining sync-buffer audio is speech worth draining.
+    frame: AudioFrame,
 }
 
 impl PeerJitterBuffer {
@@ -89,7 +96,7 @@ impl PeerJitterBuffer {
         // neteq 1.x builds its decoders from an SDP-style factory instead of
         // per-payload `register_decoder` calls. The builtin factory makes the
         // WebRTC-parity Opus decoder when the `ropus` feature is on (which our
-        // pin enables; `default-features = false` keeps out cpal/axum/clap).
+        // pin enables; `default-features = false` keeps the subtree minimal).
         let mut neteq = NetEqBuilder::new(config)
             .decoder_factory(Arc::new(BuiltinAudioDecoderFactory::new()))
             .build();
@@ -106,6 +113,7 @@ impl PeerJitterBuffer {
         Ok(Self {
             neteq,
             ssrc: peer_index as u32,
+            frame: AudioFrame::new(),
         })
     }
 
@@ -136,10 +144,12 @@ impl PeerJitterBuffer {
     ///
     /// Returns `(samples, vad_active)`. `samples.len() == PLAYOUT_SAMPLES`.
     pub fn get_audio(&mut self) -> Result<(Vec<f32>, bool), NetEqError> {
-        let mut frame = AudioFrame::new();
-        self.neteq.get_audio(&mut frame, None)?;
+        // `NetEq::get_audio` resets the frame it is handed, so the stored
+        // frame can be reused on every tick.
+        self.neteq.get_audio(&mut self.frame, None)?;
         // 1.0.x emits interleaved i16; huddle's playout path consumes f32.
-        let samples: Vec<f32> = frame
+        let samples: Vec<f32> = self
+            .frame
             .data()
             .iter()
             .map(|&s| f32::from(s) / 32768.0)
@@ -147,7 +157,7 @@ impl PeerJitterBuffer {
         // 1.x dropped the per-frame VAD flag; `OutputSpeechType` is the
         // remaining signal. Normal decoded speech counts as voice activity;
         // PLC, comfort noise and undefined (empty buffer) do not.
-        let vad = matches!(frame.speech_type, OutputSpeechType::NormalSpeech);
+        let vad = matches!(self.frame.speech_type, OutputSpeechType::NormalSpeech);
         Ok((samples, vad))
     }
 
@@ -160,11 +170,26 @@ impl PeerJitterBuffer {
     /// disconnected may have buffered audio that should still play out, so
     /// this method drives that decision.
     ///
-    /// neteq 1.x has no public `is_empty`; `NetEqOperationsAndState::
-    /// next_packet_available` is the parity accessor for "the packet buffer
-    /// holds a decodable packet".
+    /// neteq 1.x has no public `is_empty`. `next_packet_available` is not a
+    /// substitute: it only says whether a packet sits exactly at the playout
+    /// timestamp, so it reports "empty" while already decoded audio is still
+    /// waiting in the sync buffer (a single 20 ms packet leaves 10 ms to
+    /// drain). Instead this combines the total buffered time with the sync
+    /// buffer's share:
+    ///
+    /// * nothing buffered at all means empty;
+    /// * if everything buffered is already-decoded sync-buffer audio *and*
+    ///   the last frame NetEq produced was not speech, there is nothing left
+    ///   worth playing — this is what lets a peer settle after loss
+    ///   concealment tails instead of staying "busy" forever.
     pub fn is_empty(&self) -> bool {
-        !self.neteq.operations_and_state().next_packet_available
+        let buffered_ms = self.neteq.operations_and_state().current_buffer_size_ms;
+        if buffered_ms == 0 {
+            return true;
+        }
+        let decoded_ms = u64::try_from(self.neteq.sync_buffer_size_ms()).unwrap_or(0);
+        buffered_ms == decoded_ms
+            && !matches!(self.frame.speech_type, OutputSpeechType::NormalSpeech)
     }
 }
 

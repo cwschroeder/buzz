@@ -29,7 +29,8 @@ remain host-owned.
 Opus 0.4 uses the maintained `opusic-sys` backend. NetEQ is pinned to 1.0.4,
 which lifts RUSTSEC-2026-0293: the crate no longer declares `ringbuf`, and its
 WebRTC-parity Opus decoder comes from the `ropus` feature with default features
-off (no axum/cpal/clap). See the root security policy for the remaining
+off; neteq's own subtree stays at log, ropus, serde, thiserror and web-time.
+See the root security policy for the remaining
 transitive-advisory exceptions.
 
 Run `cargo test -p buzz-audio-client` and

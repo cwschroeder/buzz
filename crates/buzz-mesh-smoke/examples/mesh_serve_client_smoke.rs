@@ -67,9 +67,8 @@ async fn main() -> anyhow::Result<()> {
         .publish(true)
         .auto_join(false)
         .discovery_mode(EmbeddedMeshDiscoveryMode::Mdns)
-        // console_ui(true) is required for readiness polling at rev bd16da4
-        // (the serve node polls :console_port/api/status, which only binds when
-        // !headless). See mesh_serve_smoke.rs for the full note.
+        // console_ui(true) keeps the console HTTP surface bound; readiness no
+        // longer depends on it (see mesh_serve_smoke.rs for the history).
         .console_ui(true)
         .start()
         .await?;

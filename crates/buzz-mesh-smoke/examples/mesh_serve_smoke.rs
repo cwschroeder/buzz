@@ -32,13 +32,12 @@ async fn main() -> anyhow::Result<()> {
         .publish(false)
         .auto_join(false)
         .discovery_mode(EmbeddedMeshDiscoveryMode::Mdns)
-        // NOTE: console_ui(true) is required here, not cosmetic. In mesh rev
-        // bd16da4, the serve node always polls `:console_port/api/status` to
-        // confirm readiness, but the console HTTP server only binds when
-        // !headless (i.e. console_ui == true). With console_ui(false) the
-        // poll never succeeds and startup times out after 30s. Desktop's
-        // Share-compute path sets console_ui(false) — likely hits the same
-        // wall. Flagged to the team.
+        // console_ui(true) keeps the console HTTP surface bound for the smoke
+        // run. Up to mesh rev bd16da4 this was load-bearing: readiness was a
+        // poll of `:console_port/api/status`, which only binds when
+        // !headless. Since v0.79.0 readiness arrives over the embedded
+        // runtime's readiness channel (`wait_for_embedded_startup`), so a
+        // headless node starts too; the flag is now about console access.
         .console_ui(true)
         .start()
         .await?;

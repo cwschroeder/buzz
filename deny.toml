@@ -67,8 +67,8 @@ allow = [
     # minicbor's permissive, OSI-approved license. Used for strict App Attest
     # assertion CBOR parsing and also transitively by appattest.
     "BlueOak-1.0.0",
-    # bzip2/libbzip2's permissive BSD-like license. Reached via zip/bzip2
-    # transitive deps; compatible with Apache-2.0 distribution.
+    # bzip2/libbzip2's permissive BSD-like license. Reached via
+    # sherpa-onnx-sys; compatible with Apache-2.0 distribution.
     "bzip2-1.0.6",
 ]
 confidence-threshold = 0.8
@@ -80,11 +80,6 @@ confidence-threshold = 0.8
 # upstream (filed).
 [[licenses.clarify]]
 crate = "mesh-llm-config"
-expression = "MIT OR Apache-2.0"
-license-files = []
-
-[[licenses.clarify]]
-crate = "mesh-llm-gpu-bench"
 expression = "MIT OR Apache-2.0"
 license-files = []
 

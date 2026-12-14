@@ -63,7 +63,7 @@ async fn run() -> anyhow::Result<()> {
         .publish(false)
         .auto_join(false)
         .discovery_mode(EmbeddedMeshDiscoveryMode::Mdns)
-        .console_ui(true) // readiness poll needs the console bound
+        .console_ui(true) // keep the console HTTP surface bound
         .startup_timeout(Duration::from_secs(300))
         .start()
         .await
