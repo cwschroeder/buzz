@@ -1,9 +1,9 @@
 //! Per-peer NetEQ-style jitter buffer for huddle remote audio.
 //!
-//! Wraps the [`neteq`] crate's `NetEq` state machine and registers a thin
-//! `AudioDecoder` impl over our `opus` dependency. Default
-//! features on `neteq` are disabled so we don't pull in axum/cpal/clap; this
-//! module owns the Opus side of the trait instead.
+//! Wraps the [`neteq`] crate's `NetEq` state machine (1.x WebRTC-parity core)
+//! and registers the builtin Opus decoder for our payload type. The crate is
+//! pulled with `default-features = false` so we don't pull in axum/cpal/clap;
+//! the `ropus` feature supplies the Opus decoder.
 //!
 //! ## Lifecycle
 //!
@@ -17,28 +17,31 @@
 //!
 //! ## Decode path
 //!
-//! Each inbound Opus frame becomes a `neteq::AudioPacket` with:
+//! Each inbound Opus frame becomes an `insert_packet` call with:
 //!   * sequence number from the protocol v2 header,
 //!   * 48 kHz RTP-style media timestamp (frame_index * 960 for 20 ms frames),
 //!   * a synthetic SSRC == peer_index,
 //!   * payload type [`OPUS_PAYLOAD_TYPE`] (any value, only NetEq uses it to
 //!     dispatch to its registered decoder),
-//!   * the raw Opus bytes as `payload`,
-//!   * `duration_ms = 20` (our encoder frame size).
+//!   * the raw Opus bytes as `payload`.
 //!
 //! The playout side calls [`PeerJitterBuffer::get_audio`] on a 10 ms tick;
 //! NetEq returns 10 ms of decoded PCM with adaptive-delay / expand / accelerate
 //! decisions already applied. For 20 ms input frames at 48 kHz mono, that's
-//! 480 f32 samples per call.
+//! 480 f32 samples per call. 1.x emits interleaved i16; this wrapper converts
+//! to the f32 range the huddle playout path consumes.
+
+use std::sync::Arc;
 
 use neteq::{
-    codec::AudioDecoder, neteq::SpeechType, AudioPacket, NetEq, NetEqConfig, NetEqError, RtpHeader,
+    codecs::BuiltinAudioDecoderFactory, AudioFrame, Config, NetEq, NetEqBuilder, NetEqError,
+    OutputSpeechType, RtpHeader, RtpPacketInfo, SdpAudioFormat,
 };
 
-/// RTP payload type used internally. NetEq only needs it to look up the decoder
-/// registered via `register_decoder`; the relay forwards Opus payloads opaquely
-/// so the wire never carries a payload-type byte.
-pub const OPUS_PAYLOAD_TYPE: u8 = 111;
+/// RTP payload type used internally. NetEq only needs it to look up the
+/// decoder registered for it; the relay forwards Opus payloads opaquely so
+/// the wire never carries a payload-type byte.
+pub const OPUS_PAYLOAD_TYPE: i32 = 111;
 
 /// Audio sample rate for huddle (Opus VoIP, mono).
 pub const SAMPLE_RATE_HZ: u32 = 48_000;
@@ -56,72 +59,12 @@ pub const FRAME_TIMESTAMP_DELTA: u32 = SAMPLE_RATE_HZ / 1000 * FRAME_DURATION_MS
 pub const PLAYOUT_SAMPLES: usize = (SAMPLE_RATE_HZ as usize / 1000) * 10; // 480
 
 /// Minimum jitter delay NetEq is allowed to converge to (ms).
-const MIN_DELAY_MS: u32 = 40;
+const MIN_DELAY_MS: i32 = 40;
 /// Maximum jitter delay NetEq is allowed to converge to (ms).
-const MAX_DELAY_MS: u32 = 200;
+const MAX_DELAY_MS: i32 = 200;
 /// Buffer cap in packets — generous, but bounded so a runaway sender can't
 /// drive memory growth.
 const MAX_PACKETS_IN_BUFFER: usize = 50;
-
-/// Thin `AudioDecoder` over `opus::Decoder` so `neteq` can drive Opus payloads.
-///
-/// NetEq's `decode` trait is sample-based, not FEC-aware (no `fec` bool). The
-/// stock `neteq` `NativeOpusDecoder` (gated behind the `native` feature, which
-/// pulls in cpal/axum) calls `decode_float(..., false)` unconditionally; this
-/// matches that behavior so we don't need the feature.
-///
-/// Receive-side FEC ("decode this frame's redundant copy on a known-lost prior
-/// frame") would require either a trait change upstream or NetEq calling decode
-/// twice with different `fec` values — out of scope for the initial 10-person
-/// fix. Tracked as a follow-up alongside encoder-side `set_inband_fec`.
-struct OpusFrameDecoder {
-    inner: opus::Decoder,
-    sample_rate: u32,
-    channels: u8,
-    /// Scratch buffer reused across calls to avoid per-frame allocation.
-    scratch: Vec<f32>,
-}
-
-impl OpusFrameDecoder {
-    fn new(sample_rate: u32, channels: u8) -> Result<Self, String> {
-        let opus_channels = match channels {
-            1 => opus::Channels::Mono,
-            2 => opus::Channels::Stereo,
-            n => return Err(format!("unsupported channel count: {n}")),
-        };
-        let inner = opus::Decoder::new(sample_rate, opus_channels)
-            .map_err(|e| format!("opus decoder init: {e}"))?;
-        // Opus can carry 120 ms even though our own sender uses 20 ms mono.
-        // Keep the decoder bounded while accepting other compatible senders.
-        let cap = (sample_rate as usize / 1000) * 120 * channels as usize;
-        Ok(Self {
-            inner,
-            sample_rate,
-            channels,
-            scratch: vec![0.0; cap],
-        })
-    }
-}
-
-impl AudioDecoder for OpusFrameDecoder {
-    fn sample_rate(&self) -> u32 {
-        self.sample_rate
-    }
-
-    fn channels(&self) -> u8 {
-        self.channels
-    }
-
-    fn decode(&mut self, encoded: &[u8]) -> Result<Vec<f32>, NetEqError> {
-        match self.inner.decode_float(encoded, &mut self.scratch, false) {
-            Ok(samples_per_channel) => {
-                let total = samples_per_channel * self.channels as usize;
-                Ok(self.scratch[..total].to_vec())
-            }
-            Err(e) => Err(NetEqError::DecoderError(format!("opus decode: {e}"))),
-        }
-    }
-}
 
 /// One peer's jitter buffer + decoder pair.
 pub struct PeerJitterBuffer {
@@ -136,18 +79,30 @@ impl PeerJitterBuffer {
     /// lifetime in the room; we promote it to a 32-bit synthetic SSRC so NetEq
     /// has a stable stream identity for its delay-manager state.
     pub fn new(peer_index: u8) -> Result<Self, NetEqError> {
-        let config = NetEqConfig {
-            sample_rate: SAMPLE_RATE_HZ,
-            channels: CHANNELS,
+        let config = Config {
+            sample_rate_hz: SAMPLE_RATE_HZ as i32,
             max_packets_in_buffer: MAX_PACKETS_IN_BUFFER,
             min_delay_ms: MIN_DELAY_MS,
             max_delay_ms: MAX_DELAY_MS,
             ..Default::default()
         };
-        let mut neteq = NetEq::new(config)?;
-        let decoder =
-            OpusFrameDecoder::new(SAMPLE_RATE_HZ, CHANNELS).map_err(NetEqError::DecoderError)?;
-        neteq.register_decoder(OPUS_PAYLOAD_TYPE, Box::new(decoder));
+        // neteq 1.x builds its decoders from an SDP-style factory instead of
+        // per-payload `register_decoder` calls. The builtin factory makes the
+        // WebRTC-parity Opus decoder when the `ropus` feature is on (which our
+        // pin enables; `default-features = false` keeps out cpal/axum/clap).
+        let mut neteq = NetEqBuilder::new(config)
+            .decoder_factory(Arc::new(BuiltinAudioDecoderFactory::new()))
+            .build();
+        // Opus SDP always declares 2 channels at 48 kHz; without a `stereo`
+        // parameter the builtin factory still creates a mono decoder (see its
+        // `opus_sdp_to_config`), so every playout frame is exactly
+        // [`PLAYOUT_SAMPLES`] long and matches the sender's mono encoding.
+        let opus_format = SdpAudioFormat::new("opus", SAMPLE_RATE_HZ as i32, 2);
+        if !neteq.register_payload_type(OPUS_PAYLOAD_TYPE, &opus_format) {
+            return Err(NetEqError::InvalidConfig(format!(
+                "registering payload type {OPUS_PAYLOAD_TYPE} for opus failed"
+            )));
+        }
         Ok(Self {
             neteq,
             ssrc: peer_index as u32,
@@ -164,15 +119,15 @@ impl PeerJitterBuffer {
         ts_48k: u32,
         opus_payload: &[u8],
     ) -> Result<(), NetEqError> {
-        let header = RtpHeader::new(seq, ts_48k, self.ssrc, OPUS_PAYLOAD_TYPE, false);
-        let packet = AudioPacket::new(
-            header,
-            opus_payload.to_vec(),
-            SAMPLE_RATE_HZ,
-            CHANNELS,
-            FRAME_DURATION_MS,
-        );
-        self.neteq.insert_packet(packet)
+        let header = RtpHeader {
+            sequence_number: seq,
+            timestamp: ts_48k,
+            ssrc: self.ssrc,
+            payload_type: OPUS_PAYLOAD_TYPE as u8,
+            marker_bit: false,
+        };
+        let info = RtpPacketInfo::new(&header, None);
+        self.neteq.insert_packet(&header, opus_payload, info)
     }
 
     /// Drain one 10 ms playout frame. Always succeeds: NetEq emits PLC /
@@ -181,45 +136,41 @@ impl PeerJitterBuffer {
     ///
     /// Returns `(samples, vad_active)`. `samples.len() == PLAYOUT_SAMPLES`.
     pub fn get_audio(&mut self) -> Result<(Vec<f32>, bool), NetEqError> {
-        let frame = self.neteq.get_audio()?;
-        let vad = frame.vad_activity && !matches!(frame.speech_type, SpeechType::Expand);
-        Ok((frame.samples, vad))
+        let mut frame = AudioFrame::new();
+        self.neteq.get_audio(&mut frame, None)?;
+        // 1.0.x emits interleaved i16; huddle's playout path consumes f32.
+        let samples: Vec<f32> = frame
+            .data()
+            .iter()
+            .map(|&s| f32::from(s) / 32768.0)
+            .collect();
+        // 1.x dropped the per-frame VAD flag; `OutputSpeechType` is the
+        // remaining signal. Normal decoded speech counts as voice activity;
+        // PLC, comfort noise and undefined (empty buffer) do not.
+        let vad = matches!(frame.speech_type, OutputSpeechType::NormalSpeech);
+        Ok((samples, vad))
     }
 
     /// True when NetEq's buffer has no packets queued and the next
-    /// `get_audio` call would emit expand/silence. Used by
-    /// `huddle::playout` as part of the idle-peer gate — if a peer has
-    /// gone quiet (`last_packet_at` is stale) *and* there's nothing
-    /// buffered to drain, we stop appending frames to that peer's rodio
-    /// Player. The check is conservative: a peer who just sent a burst
-    /// then disconnected may have buffered audio that should still play
-    /// out, so this method drives that decision.
+    /// `get_audio` call would emit expand/silence. Used by the huddle
+    /// playout path as part of the idle-peer gate — if a peer has gone
+    /// quiet (`last_packet_at` is stale) *and* there's nothing buffered to
+    /// drain, we stop appending frames to that peer's rodio Player. The
+    /// check is conservative: a peer who just sent a burst then
+    /// disconnected may have buffered audio that should still play out, so
+    /// this method drives that decision.
+    ///
+    /// neteq 1.x has no public `is_empty`; `NetEqOperationsAndState::
+    /// next_packet_available` is the parity accessor for "the packet buffer
+    /// holds a decodable packet".
     pub fn is_empty(&self) -> bool {
-        self.neteq.is_empty()
+        !self.neteq.operations_and_state().next_packet_available
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn accepts_a_repacketized_120_ms_opus_packet() {
-        let mut encoder =
-            opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::Voip).unwrap();
-        let mut packet = vec![0; 4000];
-        let size = encoder.encode_float(&[0.0; 2880], &mut packet).unwrap();
-        packet.truncate(size);
-        let mut combined = vec![0; 8000];
-        let size = opus::Repacketizer::new()
-            .unwrap()
-            .combine(&[&packet, &packet], &mut combined)
-            .unwrap();
-        let mut decoder = OpusFrameDecoder::new(48_000, 1).unwrap();
-        let samples = decoder.decode(&combined[..size]).unwrap();
-        assert_eq!(samples.len(), 5760);
-        assert!(samples.iter().all(|s| s.is_finite()));
-    }
 
     fn opus_silence_frame() -> Vec<u8> {
         // Encode 20 ms of silence at 48 kHz mono so the test doesn't rely on
