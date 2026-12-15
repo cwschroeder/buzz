@@ -72,7 +72,7 @@ overrides:
   "prosemirror-model": 1.25.12
   "seroval@1.5.4": 1.6.11 # GHSA-jp82-f5mq-hwhp, GHSA-p6vx-979v-rg4c
   "source-map-js@1.2.1": 1.2.2 # GHSA-68fv-2mgg-jv7q
-  "vite@8.0.16": 8.1.6 # GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-9jrq-w75r-8gcw, GHSA-r825-w8mm-5pxw, GHSA-rq7h-c2jc-7f22
+  "vite@8.0.16": 8.1.7 # CVE-2026-140097, GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-9jrq-w75r-8gcw, GHSA-r825-w8mm-5pxw, GHSA-rq7h-c2jc-7f22
   "zod@4.4.3": 4.6.7 # GHSA-mrhx-c7xc-m3w5
   # jsdom 27.4.0 pins ws 8.21.1 exactly; the override matches only that
   # vulnerable version. Removable once jsdom resolves ws >=8.23.0 on its own.
