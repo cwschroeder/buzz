@@ -14,8 +14,11 @@ webpki-roots = ["tokio-tungstenite/rustls-tls-webpki-roots"]
 
 [dependencies]
 futures-util = { version = "0.3", features = ["sink"] }
-# Keep the audited unused ringbuf dependency pinned until NetEQ removes it.
-neteq = { version = "=0.8.3", default-features = false }
+# The audited unused ringbuf dependency is gone from neteq 1.0.4; lifted from
+# 0.8.3 for RUSTSEC-2026-0293. `ropus` supplies the WebRTC-parity Opus
+# decoder; default features stay off so they add nothing beyond neteq's own
+# small subtree (log, ropus, serde, thiserror, web-time).
+neteq = { version = "=1.0.4", default-features = false, features = ["ropus"] }
 opus = "0.4"
 serde_json = "1"
 tokio = { version = "1", features = ["net", "time"] }

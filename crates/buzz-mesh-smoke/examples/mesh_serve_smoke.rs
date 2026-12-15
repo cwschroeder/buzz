@@ -1,6 +1,6 @@
 //! Local mesh-serve inference smoke test.
 //!
-//! Serves a GGUF model through the same `mesh_llm_sdk::serve` path Buzz
+//! Serves a GGUF model through the same `mesh_llm_sdk` MeshNode serve path Buzz
 //! desktop uses in "Share compute" mode, then drives one chat completion
 //! against the node's local OpenAI-compatible endpoint. No mesh publish, no
 //! auto-join, no Nostr discovery — pure single-node serve-and-self-consume,
@@ -14,7 +14,8 @@
 
 use std::time::Duration;
 
-use mesh_llm_sdk::{serve, MeshDiscoveryMode};
+use mesh_llm_sdk::embedded_node::EmbeddedMeshDiscoveryMode;
+use mesh_llm_sdk::MeshNode;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -23,24 +24,23 @@ async fn main() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("usage: mesh_serve_smoke <path-to.gguf>"))?;
     eprintln!("[smoke] serving model: {model}");
 
-    let config = serve::EmbeddedServeConfig::builder()
+    let node = MeshNode::builder()
+        .serve()
         .model(&model)
         .api_port(19337)
         .console_port(13131)
         .publish(false)
         .auto_join(false)
-        .discovery_mode(MeshDiscoveryMode::Mdns)
-        // NOTE: console_ui(true) is required here, not cosmetic. In mesh rev
-        // bd16da4, serve::start always polls `:console_port/api/status` to
-        // confirm readiness, but the console HTTP server only binds when
-        // !headless (i.e. console_ui == true). With console_ui(false) the
-        // poll never succeeds and startup times out after 30s. Desktop's
-        // Share-compute path sets console_ui(false) — likely hits the same
-        // wall. Flagged to the team.
+        .discovery_mode(EmbeddedMeshDiscoveryMode::Mdns)
+        // console_ui(true) keeps the console HTTP surface bound for the smoke
+        // run. Up to mesh rev bd16da4 this was load-bearing: readiness was a
+        // poll of `:console_port/api/status`, which only binds when
+        // !headless. Since v0.79.0 readiness arrives over the embedded
+        // runtime's readiness channel (`wait_for_embedded_startup`), so a
+        // headless node starts too; the flag is now about console access.
         .console_ui(true)
-        .build();
-
-    let node = serve::start(config).await?;
+        .start()
+        .await?;
     let base = node.api_base_url().to_string();
     eprintln!("[smoke] node up, api_base_url = {base}");
 
