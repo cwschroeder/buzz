@@ -182,11 +182,17 @@ impl PeerJitterBuffer {
     ///   the last frame NetEq produced was not speech, there is nothing left
     ///   worth playing — this is what lets a peer settle after loss
     ///   concealment tails instead of staying "busy" forever.
+    ///
+    /// The answer describes the state right after the last `get_audio` call,
+    /// so the playout loop must ask it after every tick, not before the first
+    /// one.
     pub fn is_empty(&self) -> bool {
         let buffered_ms = self.neteq.operations_and_state().current_buffer_size_ms;
         if buffered_ms == 0 {
             return true;
         }
+        // `sync_buffer_size_ms` is an i32 but cannot go negative at 48 kHz:
+        // the sync buffer is capped far below i32::MAX samples.
         let decoded_ms = u64::try_from(self.neteq.sync_buffer_size_ms()).unwrap_or(0);
         buffered_ms == decoded_ms
             && !matches!(self.frame.speech_type, OutputSpeechType::NormalSpeech)

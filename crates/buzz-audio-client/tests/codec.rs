@@ -127,6 +127,10 @@ fn receiver_settles_to_empty_after_draining_a_burst() {
         );
     }
     assert!(ticks >= 16, "an 8-packet burst needs at least 160 ms");
+    assert!(
+        ticks <= 30,
+        "8 packets plus concealment must settle within 300 ms, took {ticks} ticks"
+    );
 }
 
 #[test]
@@ -167,5 +171,9 @@ fn wrapping_sequence_drains_and_settles() {
     assert!(
         speech_ticks >= 40,
         "45 packets of speech must decode as speech across the wrap, got {speech_ticks}"
+    );
+    assert!(
+        speech_ticks <= 92,
+        "speech must not be invented across the wrap, got {speech_ticks} speech ticks"
     );
 }
