@@ -1,13 +1,5 @@
 [advisories]
 ignore = [
-    # SQLite's crafted database/WAL disclosure requires opening files supplied
-    # by an attacker. In this workspace SQLite is only mesh-llm-log-store's
-    # private local log database, through the examples-only buzz-mesh-smoke
-    # dev-dependencies; it is not linked into the relay. mesh-llm v0.80.0
-    # still requires rusqlite ^0.40, so libsqlite3-sys 0.39 is not yet
-    # selectable.
-    # Remove when mesh-llm moves to rusqlite 0.41; bans below fence this path.
-    { id = "RUSTSEC-2026-0459", reason = "mesh smoke harness private local log database only; no untrusted database/WAL import; upstream rusqlite ^0.40 prevents patched SQLite" },
     # rmcp 1.8 is used only by buzz-agent, with default-features=false and
     # client + transport-child-process. Neither affected HTTP client transport
     # is compiled. All rmcp 3 consumers use the patched 3.9.0 lockfile entry.
@@ -111,8 +103,8 @@ multiple-versions = "warn"
 wildcards = "allow"
 deny = [
     { name = "rmcp", version = "<3.9.0", wrappers = ["buzz-agent"], reason = "only buzz-agent's subprocess-only rmcp 1 client may use an older version; HTTP consumers must use patched rmcp" },
-    { name = "rusqlite", version = "<0.41", wrappers = ["mesh-llm-log-store"], reason = "older SQLite is limited to mesh smoke's private local log store" },
-    { name = "libsqlite3-sys", version = "<0.39", wrappers = ["rusqlite"], reason = "older SQLite is limited to the guarded rusqlite dependency" },
+    { name = "rusqlite", version = "<0.41", reason = "patched SQLite (rusqlite 0.41, libsqlite3-sys 0.39) is required since mesh-llm v0.81 provides it" },
+    { name = "libsqlite3-sys", version = "<0.39", reason = "patched SQLite (libsqlite3-sys 0.39) is required since mesh-llm v0.81 provides it" },
 ]
 
 # The rmcp 1 advisory exception is valid only without HTTP transports.

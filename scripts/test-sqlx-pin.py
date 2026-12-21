@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = {name: (ROOT / name).read_text() for name in ("Cargo.toml", "Cargo.lock", "renovate.json")}
-REVISION = "c3735abf034689bb1fab9d7bf9f040e492de28cf"
+REVISION = "825d0f51b675f10522d60c395b8f000a26268310"
 
 
 def replace_once(text, old, new):
@@ -48,7 +48,7 @@ class SqlxPinTests(unittest.TestCase):
         cases = [
             (
                 "version range", "Cargo.toml",
-                lambda s: replace_once(s, 'version = "=0.9.0"', 'version = "0.9"'),
+                lambda s: replace_once(s, 'version = "=0.9.1"', 'version = "0.9"'),
                 "exactly",
             ),
             (
@@ -74,7 +74,7 @@ class SqlxPinTests(unittest.TestCase):
             ),
             (
                 "duplicate version", "Cargo.lock",
-                lambda s: s + '\n[[package]]\nname = "sqlx"\nversion = "0.9.1"\n',
+                lambda s: s + '\n[[package]]\nname = "sqlx"\nversion = "0.9.2"\n',
                 "Cargo.lock",
             ),
             (
