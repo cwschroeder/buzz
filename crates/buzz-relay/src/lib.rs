@@ -1,5 +1,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+// SQLx 0.9.1 deepens the future layout of the direct admin actions past the
+// default query depth in release builds.
+#![recursion_limit = "256"]
 //! NIP-01 WebSocket relay for Buzz private team communication.
 
 // Test code may use the production bans in clippy.toml.
