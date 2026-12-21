@@ -16,9 +16,9 @@ CRATES = [
     "sqlx-postgres",
     "sqlx-sqlite",
 ]
-REVISION = "c3735abf034689bb1fab9d7bf9f040e492de28cf"
+REVISION = "825d0f51b675f10522d60c395b8f000a26268310"
 REPOSITORY = "https://github.com/launchbadge/sqlx"
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 
 def check(root: Path) -> None:
