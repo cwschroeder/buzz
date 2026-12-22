@@ -54,10 +54,11 @@ overrides:
   # previously floated 8.5.26, also fixed). PostCSS plugins break across two
   # copies; 8.5.23 is the fixed version of GHSA-fxqj-rqcc-2cmp.
   "postcss": 8.5.23 # GHSA-fxqj-rqcc-2cmp
-  # OSV fixes GHSA-rj75-hqrm-r3gf in 6.1.5 (6.x line) and 7.1.6+ (7.x line).
-  # The only consumer, @tailwindcss/typography 0.5.20 (latest), pins 6.0.10
-  # exactly, so we take the same-major fix instead of forcing a major on it.
-  "postcss-selector-parser@6.0.10": 6.1.5 # GHSA-rj75-hqrm-r3gf
+  # OSV fixes GHSA-rj75-hqrm-r3gf in 6.1.5 (6.x line) and 7.1.6+ (7.x line);
+  # GHSA-67xj-gfww-g738 is fixed in 6.1.6 / 7.1.8. The only consumer,
+  # @tailwindcss/typography 0.5.20 (latest), pins 6.0.10 exactly, so we take
+  # the same-major fix instead of forcing a major on it.
+  "postcss-selector-parser@6.0.10": 6.1.6 # GHSA-rj75-hqrm-r3gf, GHSA-67xj-gfww-g738
   # Package-wide pin: @tiptap/pm 3.32.0 asks for ^1.42.0, so pnpm would float a
   # second copy (1.42.8) next to the overridden one — duplicate private classes
   # break desktop tsc. 1.42.3 fixes the advisory and satisfies every range.
