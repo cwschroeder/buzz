@@ -64,51 +64,60 @@ Operator-Schritt mit Backup.
 
 ## Aktiver Stand
 
-Deployment am 11.12.2026 um 20:28 Uhr (claude). Christian hat am 10.12. den
-Upstream-Abgleich beauftragt und das Ausrollen nach dem Merge freigegeben; PR #22
-hat er am 11.12. selbst gemergt, weil das Merge-Werkzeug der Fabrik den Diff
-mit 6.293 Dateien nicht abrufen kann (GitHub HTTP 406 ab 300 Dateien).
+Deployment am 25.12.2026 um 09:35 Uhr (agy, Freigabe durch Christian mit
+„Option A“). Ausgerollt wurde der bereits gemergte Fork-Stand ohne neue
+DB-Migrationen.
 
-- Laufzeit-Code: `c2a2d7993ac0eecc706836facf161f5c387d774c`, Merge von PR #23
-  (Sicherheitsupdates in `Cargo.lock`) auf PR #22 (`fad93c4b9`).
-  Enthaltener Upstream: `e2abb74e6` (block/buzz vom 10.12.).
-- Build-ID `backend-20261211-studio2`, Hermit-Rust 1.98.1. Schema 133
-  (Migrationen 86 auf 133 beim Start in 335 ms, keine fehlgeschlagen).
-- Relay SHA-256: `2c012402ce182d7b3bb404e7263bd48fae8504d335ce53803384462fc7b638a6`.
-- Pair-Relay SHA-256: `f06efd041ff6863324624ae466e504a1866f91c0c416a2fa49d16e3ca29fb0a9`
-  (mit ausgetauscht).
-- PIDs: Relay `97552`, Pair-Relay `97567`.
-- Datenstand vor und nach dem Neustart gleich: 58.573 Events, 152 Kanäle,
-  21 Mitglieder.
-- Ab diesem Schema gibt es keine Trigger, Funktionen und Fremdschlüssel mehr
-  (Upstream-Migrationen ab 0087).
-- Einzelheiten, Tests und neue Funktionen:
-  [Aufgabenbericht](../tasks/backend-upstream-20261210/README.md).
+- Laufzeit-Code: `4723cc236a1c1d1ff2cbf996e5f78f4feb731bf8` (`cwschroeder/buzz`,
+  Branch `customizing/cschroeder`, PRs #25 bis #34: Sicherheitsupdates für
+  `ecdsa 0.17.1`, `neteq 1.0.4`, `mesh-llm 0.81.0`,
+  `launchdarkly-server-sdk 3.4.1` / `lru 0.18.2`, `sqlx` + `libsqlite3-sys`,
+  `vite`, `semver`, `parse5`, `postcss-selector-parser`, `buzz-cli`
+  HTTP-499-Retry und Release-Compile-Fix für `buzz-relay`). Enthaltener
+  Upstream unverändert `e2abb74e6` (block/buzz vom 10.12.).
+- Build-ID `backend-20261225-studio2`, Hermit-Rust `1.98.1` im isolierten
+  Worktree `~/Github/buzz-backend-release-20261225`. Schema 133 unverändert
+  (`max=20261209192103`, 0 neue Migrationen, 0 fehlgeschlagen).
+- Gezielte Unit-Tests vor dem Build (mit `ulimit -n 4096` wegen
+  `buzz-pair-relay` `test_global_conn_cap`): `buzz-cli` 795, `buzz-pair-relay`
+  51, `buzz-relay --lib config::tests::` 112 (gesamt 958 bestanden,
+  0 fehlgeschlagen).
+- Relay SHA-256: `a5d047a98fe0363cd0bcbf6c383961600e0b25f957c0100381f93c814fa1a1d8`.
+- Pair-Relay SHA-256: `8ca2765351c86df9a2ceb884c08bed6923fe1d2f1ac29f1035275e9badac5394`.
+- CLI SHA-256 (`buzz`, auf `studio2` und `studio-home-1` unter
+  `~/Github/buzz-custom/target/release/buzz` verteilt):
+  `b977cefff7f2983c545bb47c1836796e337a0551cd09af098571c05ee9c03f50`.
+- PIDs: Relay `40586`, Pair-Relay `40542`.
+- Datenstand: vor Neustart 65.812 Events, 155 Kanäle, 21 Mitglieder; nach
+  Neustart 65.813 Events (inkl. Buzz-Startpost), 155 Kanäle, 21 Mitglieder.
 
-Nachweise nach dem Neustart: nach 3 s `ready`, öffentlich ebenso; `_status`
-mit Build-ID und Quellcommit wie oben. NIP-11 behält alle Felder, neu sind
-`source_sha`, `workflow_agent_mentions`, `artifacts.summary` und die
-Erweiterungen `buzz-admin-adds`, `buzz-dm-agents`, `buzz-groups`,
-`buzz-search-from` und `buzz-solo-member-role`. Vier WebSocket-Clients nach
-einer Minute wieder verbunden. `buzz media get` eines Bilds mit der neuen CLI
-liefert dieselben Bytes (Hash wie in der URL). Lesen und Schreiben im Kanal
-`buzz` über die verteilte CLI. Im Log nur der bekannte
-`Failed to ensure partitions`.
+Nachweise nach dem Neustart: lokal nach rund 2 s `ready`
+(`http://127.0.0.1:8088/_readiness`), `_status` mit Build-ID und Quellcommit
+wie oben (`postgres=true`, `redis=true`, `partition_catalog.serving_safe=true`).
+Extern über `https://macstudio-2.taila89eb3.ts.net` meldet `/_readiness`
+`ready`, NIP-11 liefert `source_sha`
+`4723cc236a1c1d1ff2cbf996e5f78f4feb731bf8` bei unveränderter `community_id`
+`4de1e03a-3a00-428f-8d3a-96a664cd8324`, `self`
+`d948598b0c2192cee01e8f324f7356620ff50bb85d06f5b186d9690c510a6e10` und
+`pairing_relay_url` `wss://macstudio-2.taila89eb3.ts.net/pair`.
+`buzz-relay-health.sh` grün (`edge-readiness`, `pair-relay-advertised`,
+`edge-health`). Nach 15 s 3 aktive WebSocket-Verbindungen; authentifiziertes
+Lesen im Kanal `buzz` über `project-buzz open buzz` erfolgreich. Im Log nur der
+bekannte `Failed to ensure partitions` für `events_p_future`.
 
 Backup auf Studio 2 unter
-`~/Library/Application Support/Buzz Pilot/backups/backend-20261211-c2a2d7993`:
-Dump vor den Migrationen `buzz-before-update-20261211-202809.dump`
-(54.987.179 Bytes, SHA-256
-`8d4ec3efda2eb3e673db4efd859a7a56358be02ee3e0f94f7220e02491b0bfe1`,
-`pg_restore -l` mit 812 Zeilen), alte Binaries `buzz-relay-ae7f9c0a2` und
-`buzz-pair-relay-ae7f9c0a2`, NIP-11 und `_status` davor und danach.
+`~/Library/Application Support/Buzz Pilot/backups/backend-20261225-4723cc236`:
+Dump `buzz-before-update-20261225-093426.dump` (60.603.130 Bytes, SHA-256
+`8e0518aaebaba7f495532cfd338a89664bbf1aa929c7ede5ff08ac8133faed78`,
+`pg_restore -l` Exit 0 mit 770 Zeilen / 759 TOC-Einträgen, erwartungsgemäß ohne
+Trigger, Funktionen und Fremdschlüssel ab Schema 133), alte Binaries
+`buzz-relay-c2a2d7993`, `buzz-pair-relay-c2a2d7993` und `buzz-vorher-20261212`
+(sowie `buzz.bak-20261225` auf `studio-home-1`), `status-vorher.json`,
+`status-nachher.json`, `nip11-vorher.json` und `nip11-nachher.json`.
 
-Rückweg nur über den Dump: Die Migrationen ab 0087 sind mit `ae7f9c0a2`
-nicht verträglich. Dump einspielen in drei
-Durchgängen wie oben (der Dump hat noch Schema 86), alte Binaries per
-Umbenennen zurück, beide Dienste neu starten. Schreibvorgänge seit dem Dump
-gehen verloren. Gruppen (`buzz-groups`) sind standardmäßig an; ihre Regeln
-gehen beim Rückweg verloren, abschaltbar mit `BUZZ_GROUPS_ENABLED=false`.
+Rückweg: Einfacher Binary-Tausch ohne Datenverlust, da Schema 133 unverändert
+blieb. `buzz-relay-c2a2d7993` und `buzz-pair-relay-c2a2d7993` atomar
+zurückspielen und beide LaunchAgents mit `launchctl kickstart -k` neu starten.
 
 Logrotation (seit 11.11.2026, claude): Das Zugriffslog `buzz_relay::access`
 schreibt je Verbindung, Anfrage und HTTP-Aufruf eine Zeile;
@@ -182,6 +191,54 @@ Upload-Nachweise in `media_uploaders` auf, die `enforce` braucht.
   - Jeder Agent braucht eigene Upload-Nachweise für seine Avatare.
   - `no_ref`, `not_member` und `lookup_error` vorher über einige Tage
     auswerten.
+
+## Historischer Stand vom 11.12.2026
+
+Deployment am 11.12.2026 um 20:28 Uhr (claude). Christian hat am 10.12. den
+Upstream-Abgleich beauftragt und das Ausrollen nach dem Merge freigegeben; PR #22
+hat er am 11.12. selbst gemergt, weil das Merge-Werkzeug der Fabrik den Diff
+mit 6.293 Dateien nicht abrufen kann (GitHub HTTP 406 ab 300 Dateien).
+
+- Laufzeit-Code: `c2a2d7993ac0eecc706836facf161f5c387d774c`, Merge von PR #23
+  (Sicherheitsupdates in `Cargo.lock`) auf PR #22 (`fad93c4b9`).
+  Enthaltener Upstream: `e2abb74e6` (block/buzz vom 10.12.).
+- Build-ID `backend-20261211-studio2`, Hermit-Rust 1.98.1. Schema 133
+  (Migrationen 86 auf 133 beim Start in 335 ms, keine fehlgeschlagen).
+- Relay SHA-256: `2c012402ce182d7b3bb404e7263bd48fae8504d335ce53803384462fc7b638a6`.
+- Pair-Relay SHA-256: `f06efd041ff6863324624ae466e504a1866f91c0c416a2fa49d16e3ca29fb0a9`
+  (mit ausgetauscht).
+- PIDs: Relay `97552`, Pair-Relay `97567`.
+- Datenstand vor und nach dem Neustart gleich: 58.573 Events, 152 Kanäle,
+  21 Mitglieder.
+- Ab diesem Schema gibt es keine Trigger, Funktionen und Fremdschlüssel mehr
+  (Upstream-Migrationen ab 0087).
+- Einzelheiten, Tests und neue Funktionen:
+  [Aufgabenbericht](../tasks/backend-upstream-20261210/README.md).
+
+Nachweise nach dem Neustart: nach 3 s `ready`, öffentlich ebenso; `_status`
+mit Build-ID und Quellcommit wie oben. NIP-11 behält alle Felder, neu sind
+`source_sha`, `workflow_agent_mentions`, `artifacts.summary` und die
+Erweiterungen `buzz-admin-adds`, `buzz-dm-agents`, `buzz-groups`,
+`buzz-search-from` und `buzz-solo-member-role`. Vier WebSocket-Clients nach
+einer Minute wieder verbunden. `buzz media get` eines Bilds mit der neuen CLI
+liefert dieselben Bytes (Hash wie in der URL). Lesen und Schreiben im Kanal
+`buzz` über die verteilte CLI. Im Log nur der bekannte
+`Failed to ensure partitions`.
+
+Backup auf Studio 2 unter
+`~/Library/Application Support/Buzz Pilot/backups/backend-20261211-c2a2d7993`:
+Dump vor den Migrationen `buzz-before-update-20261211-202809.dump`
+(54.987.179 Bytes, SHA-256
+`8d4ec3efda2eb3e673db4efd859a7a56358be02ee3e0f94f7220e02491b0bfe1`,
+`pg_restore -l` mit 812 Zeilen), alte Binaries `buzz-relay-ae7f9c0a2` und
+`buzz-pair-relay-ae7f9c0a2`, NIP-11 und `_status` davor und danach.
+
+Rückweg nur über den Dump: Die Migrationen ab 0087 sind mit `ae7f9c0a2`
+nicht verträglich. Dump einspielen in drei
+Durchgängen wie oben (der Dump hat noch Schema 86), alte Binaries per
+Umbenennen zurück, beide Dienste neu starten. Schreibvorgänge seit dem Dump
+gehen verloren. Gruppen (`buzz-groups`) sind standardmäßig an; ihre Regeln
+gehen beim Rückweg verloren, abschaltbar mit `BUZZ_GROUPS_ENABLED=false`.
 
 ## Historischer Stand vom 11.11.2026
 
