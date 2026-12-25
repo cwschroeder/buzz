@@ -69,8 +69,8 @@ Deployment am 25.12.2026 um 09:35 Uhr (agy, Freigabe durch Christian mit
 DB-Migrationen.
 
 - Laufzeit-Code: `4723cc236a1c1d1ff2cbf996e5f78f4feb731bf8` (`cwschroeder/buzz`,
-  Branch `customizing/cschroeder`, PRs #24 bis #34: Sicherheitsupdates für
-  `ecdsa 0.17.1`, `neteq 1.0.4`, `mesh-llm 0.80.0`,
+  Branch `customizing/cschroeder`, PRs #25 bis #34: Sicherheitsupdates für
+  `ecdsa 0.17.1`, `neteq 1.0.4`, `mesh-llm 0.81.0`,
   `launchdarkly-server-sdk 3.4.1` / `lru 0.18.2`, `sqlx` + `libsqlite3-sys`,
   `vite`, `semver`, `parse5`, `postcss-selector-parser`, `buzz-cli`
   HTTP-499-Retry und Release-Compile-Fix für `buzz-relay`). Enthaltener
