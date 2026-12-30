@@ -34,32 +34,46 @@ require_literal '- "scripts/test-relay-image-eligibility-workflow.sh"'
 # has matching head/repository names but can still lack write access to the
 # upstream package. Both the relay and gateway cache exports must therefore be
 # gated on a non-PR event, rather than on the fork guard alone.
-pr_cache_guard_count=0
-for job in build push-gateway-build; do
-  job_block=$(awk -v job="  $job:" '$0==job{f=1;print;next} f&&/^  [a-z][a-z_-]*:$/{exit} f' "$workflow")
-  cache_to_export=$(awk '
-    /^[[:space:]]+cache-to:/ {
-      print
-      if ($0 ~ /cache-to:[[:space:]]*\|[[:space:]]*$/) {
-        if (getline) print
-      }
-    }
-  ' <<<"$job_block")
-  export_count=$(grep -cE '^[[:space:]]+cache-to:' <<<"$cache_to_export" || true)
-  [[ "$export_count" -eq 1 ]] || {
-    echo "$job must have exactly one registry cache export (found $export_count)" >&2
-    exit 1
-  }
-  if grep -F "github.event_name != 'pull_request' && format(" <<<"$cache_to_export" >/dev/null &&
-    grep -F "type=registry" <<<"$cache_to_export" >/dev/null &&
-    grep -F "|| ''" <<<"$cache_to_export" >/dev/null; then
-    pr_cache_guard_count=$((pr_cache_guard_count + 1))
-  fi
-done
-[[ "$pr_cache_guard_count" -eq 2 ]] || {
-  echo "docker.yml must disable registry cache exports for pull requests (found $pr_cache_guard_count of 2)" >&2
-  exit 1
-}
+ruby - "$workflow" <<'RUBY'
+require "yaml"
+
+workflow = YAML.safe_load(File.read(ARGV.fetch(0)), aliases: true)
+jobs = workflow["jobs"]
+guard_count = 0
+
+{
+  "build" => "build-release",
+  "push-gateway-build" => "build"
+}.each do |job_name, step_id|
+  job = jobs[job_name]
+  steps = job.is_a?(Hash) ? job["steps"] : nil
+  matching_steps = steps.is_a?(Array) ? steps.select do |step|
+    step.is_a?(Hash) && step["id"] == step_id
+  end : []
+  abort "#{job_name} must contain exactly one #{step_id} step" unless matching_steps.length == 1
+
+  step = matching_steps.first
+  uses = step["uses"]
+  unless uses.is_a?(String) && uses.start_with?("docker/build-push-action@")
+    abort "#{job_name}/#{step_id} must use docker/build-push-action"
+  end
+
+  with = step["with"]
+  cache_to = with.is_a?(Hash) ? with["cache-to"] : nil
+  next unless cache_to.is_a?(String) &&
+    cache_to.strip.match?(/\A\$\{\{.*\}\}\z/m) &&
+    cache_to.include?("type=registry")
+
+  if cache_to.include?("github.event_name != 'pull_request' && format(") &&
+      cache_to.include?("|| ''")
+    guard_count += 1
+  end
+end
+
+unless guard_count == 2
+  abort "docker.yml must disable registry cache exports for pull requests (found #{guard_count} of 2)"
+end
+RUBY
 
 # Main pushes may skip only paths Docker never sees. The push filter must be, in
 # order: "**", then directory exclusions that .dockerignore also excludes, then
