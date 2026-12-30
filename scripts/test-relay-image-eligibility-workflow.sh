@@ -34,8 +34,28 @@ require_literal '- "scripts/test-relay-image-eligibility-workflow.sh"'
 # has matching head/repository names but can still lack write access to the
 # upstream package. Both the relay and gateway cache exports must therefore be
 # gated on a non-PR event, rather than on the fork guard alone.
-pr_cache_guard="github.event_name != 'pull_request' && format("
-pr_cache_guard_count=$(grep -Fc "$pr_cache_guard" "$workflow" || true)
+pr_cache_guard_count=0
+for job in build push-gateway-build; do
+  job_block=$(awk -v job="  $job:" '$0==job{f=1;print;next} f&&/^  [a-z][a-z_-]*:$/{exit} f' "$workflow")
+  cache_to_export=$(awk '
+    /^[[:space:]]+cache-to:/ {
+      print
+      if ($0 ~ /cache-to:[[:space:]]*\|[[:space:]]*$/) {
+        if (getline) print
+      }
+    }
+  ' <<<"$job_block")
+  export_count=$(grep -cE '^[[:space:]]+cache-to:' <<<"$cache_to_export" || true)
+  [[ "$export_count" -eq 1 ]] || {
+    echo "$job must have exactly one registry cache export (found $export_count)" >&2
+    exit 1
+  }
+  if grep -F "github.event_name != 'pull_request' && format(" <<<"$cache_to_export" >/dev/null &&
+    grep -F "type=registry" <<<"$cache_to_export" >/dev/null &&
+    grep -F "|| ''" <<<"$cache_to_export" >/dev/null; then
+    pr_cache_guard_count=$((pr_cache_guard_count + 1))
+  fi
+done
 [[ "$pr_cache_guard_count" -eq 2 ]] || {
   echo "docker.yml must disable registry cache exports for pull requests (found $pr_cache_guard_count of 2)" >&2
   exit 1
