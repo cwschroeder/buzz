@@ -30,6 +30,17 @@ require_literal '- "scripts/create-deployment-eligibility-predicate.jq"'
 require_literal '- "scripts/select-qualified-ci-run.jq"'
 require_literal '- "scripts/test-relay-image-eligibility-workflow.sh"'
 
+# PR builds must not export registry caches. In particular, a PR within a fork
+# has matching head/repository names but can still lack write access to the
+# upstream package. Both the relay and gateway cache exports must therefore be
+# gated on a non-PR event, rather than on the fork guard alone.
+pr_cache_guard="github.event_name != 'pull_request' && format("
+pr_cache_guard_count=$(grep -Fc "$pr_cache_guard" "$workflow" || true)
+[[ "$pr_cache_guard_count" -eq 2 ]] || {
+  echo "docker.yml must disable registry cache exports for pull requests (found $pr_cache_guard_count of 2)" >&2
+  exit 1
+}
+
 # Main pushes may skip only paths Docker never sees. The push filter must be, in
 # order: "**", then directory exclusions that .dockerignore also excludes, then
 # the re-included image workflow. Any other entry, or another order, could stop
