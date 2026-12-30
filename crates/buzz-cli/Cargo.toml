@@ -93,10 +93,10 @@ libc = "0.2"
 
 # OS keychain for paired desktop-provider tokens (never a file)
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
+keyring = { version = "=5.0.0-alpha.2", default-features = false, features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "=3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+keyring = { version = "=5.0.0-alpha.2", default-features = false, features = ["zsecret"] }
 
 [dev-dependencies]
 # Scratch files for channel-templates.json fixtures in tests

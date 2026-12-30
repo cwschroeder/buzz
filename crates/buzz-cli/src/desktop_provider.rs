@@ -856,8 +856,8 @@ fn no_keychain(e: keyring::Error) -> CliError {
 }
 
 impl Keychain {
-    fn entry() -> Result<keyring::Entry, CliError> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(no_keychain)
+    fn entry() -> Result<keyring::AutoEntry, CliError> {
+        keyring::AutoEntry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(no_keychain)
     }
 }
 
